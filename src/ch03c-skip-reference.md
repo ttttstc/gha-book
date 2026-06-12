@@ -172,6 +172,123 @@ pull_request 事件下：`GITHUB_REF = refs/pull/N/merge`，`GITHUB_SHA = 预合
 | issue_comment | 默认分支树 | 默认分支 ref | 默认分支 head SHA | — | created / edited / deleted | 既覆盖 issue 评论也覆盖 PR 会话评论；用 `github.event.issue.pull_request` 是否存在区分 |
 | release | tag 树 | refs/tags/标签 | tag 指向 SHA | — | published 等 | 与 tag push 二选一作为发布入口 |
 
+## 3.14 后台实现链路：pull_request 与 pull_request_target 的双路径
+
+前面 13 节回答的是"作为用户怎么用"。本节切换视角，回答"作为平台实现方怎么做"——一次 PR 事件到达后，pull_request 与 pull_request_target 这两条触发路径在服务端如何并行处理、各自的安全闸落在哪几个动作上、要复刻这套语义必须守住哪些不变量。
+
+这一节是本书"对标设计自有流水线"读者的关键交付。3.10.2 那张对照表给的是"用户视角的区别"，本节把它升级为"实现视角的两条独立链路"，给出可直接据以复刻的流程骨架。
+
+### 3.14.1 核心不变量
+
+要在 fork PR 场景下既给特权又不被提权，整套实现围绕**一条不变量**展开，任何细节都不得违反：
+
+> **pull_request_target 工作流的"定义来源"与"默认 checkout 代码"必须 100% 来自受信任的默认分支；PR 与 fork 的任何内容都不得影响工作流的选取、触发器判定与初始 checkout。**
+
+只要这条守住，特权上下文就不会被不可信代码污染。本节后面的所有动作都是这一条的具体落实。
+
+### 3.14.2 两条独立触发路径
+
+同一次 PR 事件（opened / synchronize / labeled 等）到达平台后，pull_request 与 pull_request_target 两条路径**并行独立**判定，互不阻塞：
+
+| 路径 | YAML 来源 commit | 匹配触发器 | 运行上下文 |
+|---|---|---|---|
+| A. pull_request | 预合并提交（`refs/pull/N/merge`） | `on: pull_request` | 受限：fork 来源无 secrets、token 只读、checkout 预合并提交 |
+| B. pull_request_target | **默认分支 HEAD** | `on: pull_request_target` | 特权：全 secrets、token 读写、checkout 默认分支 |
+
+```mermaid
+flowchart TB
+    EV[PR 事件到达] --> SPLIT[并行分发]
+    SPLIT --> A["路径 A: pull_request<br/>读 merge commit 上的 yaml<br/>受限上下文"]
+    SPLIT --> B["路径 B: pull_request_target<br/>读默认分支上的 yaml<br/>特权上下文"]
+    A -.各自独立判定 互不阻塞.- B
+```
+
+读图指引：两条路径**完全物理隔离**——来源 commit 不同、权限上下文不同、信任边界不同。物理隔离是整套安全模型的支点：fork 即便在 PR 里塞进 `on: pull_request_target` 声明，路径 B 也看不到——因为路径 B 只扫默认分支，merge commit 与 PR head 的改动在路径 B 的视野之外。
+
+### 3.14.3 路径 B 的主流程（六步）
+
+pull_request_target 路径的完整处理可拆为六步：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant EV as PR 事件
+    participant GH as 平台服务端
+    participant GIT as Git 存储
+    participant RN as Runner
+    EV->>GH: STEP 0 安全闸（base 是真实分支引用、action 在白名单）
+    GH->>GH: STEP 1 解析默认分支 → source_sha
+    GH->>GIT: STEP 2 从 source_sha 读 .github/workflows/
+    GIT-->>GH: 仅读默认分支这一处，不碰 merge commit / fork
+    GH->>GH: STEP 3 解析 + 触发器匹配（types / branches / paths）
+    GH->>GH: STEP 4 组装特权上下文（全 secrets、读写 token）
+    GH->>GH: STEP 5 环境保护规则按默认分支 ref 评估
+    GH-->>RN: 派发 job
+```
+
+读图指引：抓两个关键点——①整个流程**只在 STEP 2 读一次 YAML**，且只读默认分支；②STEP 4 注入 secrets 之前，**先校验来源 commit 确实是默认分支**（防御性断言）。这两个动作是核心不变量的落实。
+
+### 3.14.4 三道安全闸
+
+特权路径在派发前必须过三道闸，缺一不可：
+
+**闸一：base 必须是真实分支引用。** 历史上的真实漏洞：攻击者通过 API 把 PR 的 base 改成一个**裸 commit hash**（甚至是 fork 仓库里的 commit），绕过"base 可信"假设。要拒绝这种构造：base.ref 必须是仓库内**真实存在的分支名**；base.sha 必须是该分支可达历史中的 commit。本路径实际从默认分支读 YAML，已天然规避 base 篡改攻击，但仍应校验 base 防止事件其余字段被滥用。
+
+**闸二：事件 action 在白名单内。** 只对真正改变 PR 状态的 action 走特权路径。未声明 types 时，pull_request_target 仅在 opened / synchronize / reopened 触发——元数据噪声（如 labeled、edited）默认不触发。
+
+**闸三：来源锁定的防御性断言。** 派发前断言 YAML 来源 commit 等于默认分支 HEAD：`workflow_source_sha == default_branch_head`。这条断言是最后一道防线——宁可崩溃也不能带着错误来源派发特权任务。即使前面五步实现有 bug，这条断言也能阻止漏洞落地。
+
+### 3.14.5 触发器判定的两个易错点
+
+**易错点 1：branches 过滤评估的是 PR 的 base 分支名，但定义来源永远是默认分支。** 例：默认分支是 main，工作流里写 `pull_request_target.branches: [release/*]`。它的语义是"只对 base 指向 release/* 的 PR 生效"——但 YAML 仍只从 main 读取，不会去 release 分支读。两个概念别混。
+
+**易错点 2：paths 过滤的 diff 计算仍是三点比较 + 300 文件截断。** 虽然 pull_request_target 的执行上下文是默认分支，但 paths 过滤计算的还是 PR 自身的变更（head vs merge-base），上限同 3.7：1000 commits fail-open、300 文件截断。
+
+### 3.14.6 运行上下文与环境保护
+
+| 上下文变量 | pull_request_target 取值 | 对照 pull_request |
+|---|---|---|
+| `GITHUB_REF` | `refs/heads/<默认分支>` | `refs/pull/N/merge` |
+| `GITHUB_SHA` | 默认分支 HEAD SHA | 预合并提交 SHA |
+| `github.event.pull_request.head.*` | fork PR head（**仅元数据可读，不默认 checkout**） | 同左 |
+| `GITHUB_TOKEN` | 读写 | fork 来源时只读 |
+| `secrets` | 全量注入 | fork 来源时不注入 |
+
+**环境保护规则的评估基准**：与执行 ref 一致——pull_request_target 按**默认分支** ref 评估，pull_request / review / review_comment 按 `refs/pull/N/merge` 评估。这保证策略检查总是落在与执行权限一致的可信 ref 上。
+
+### 3.14.7 性能优化：默认分支无 PRT 时短路
+
+绝大多数仓库不使用 pull_request_target。可缓存"默认分支是否存在任何 pull_request_target 声明"这一布尔值，key 用**默认分支 SHA**（内容寻址，天然幂等，无需失效逻辑）：缓存命中且为 false 时本次事件完全跳过路径 B，只走路径 A。默认分支没动则缓存永久有效；前进一格自动失效（key 变了）。工作流解析 AST 同样可按 `(default_branch_sha, workflow_path)` 缓存。整个 STEP 2 全程 bare repo object 直读，无 checkout、无网络克隆，单次毫秒级。
+
+### 3.14.8 反向校验：要复现这套语义，下面这些行为必须成立
+
+把官方关键行为反过来写成验证用例——任一不通过都说明实现偏离了不变量：
+
+| # | 构造 | 应该发生 | 验证的不变量 |
+|---|---|---|---|
+| V1 | 默认分支无 PRT 工作流，PR 里新增 `on: pull_request_target` | 不触发 | fork 无法新增特权工作流 |
+| V2 | 默认分支有 PRT 工作流，PR 里改其内容加恶意命令 | 触发，跑默认分支原版，恶意命令不执行 | 来源锁定默认分支 |
+| V3 | fork PR + 默认分支有 PRT 工作流 | 触发且 secrets 正常注入 | PRT 对 fork 同样特权 |
+| V4 | PR 的 base 被改成裸 commit hash | 拒绝 / 不触发 | 闸一生效 |
+| V5 | PR base 指向 release/x（非默认分支） | 工作流仍从默认分支读取 | 来源是默认分支非 base |
+| V6 | merge commit 里塞 `on: pull_request_target` | 路径 B 看不到，不触发 | 路径隔离 |
+| V7 | 同一 PR 同时有 A、B 两类工作流 | 两类都跑，A 受限 / B 特权 | 双路径并行且权限隔离 |
+| V8 | 默认分支 YAML 单文件语法错误 | 仅跳过该文件，其余正常触发 | 容错解析 |
+
+V1、V2、V4、V6 是直接的提权红线——任一回归都意味着安全漏洞。
+
+### 3.14.9 设计原因
+
+**为什么是两条独立路径而非一条带条件分支？** 因为 A 与 B 的**信任边界本质不同**：A 的 YAML 含 PR 改动（不可信），B 的 YAML 纯默认分支（可信）。如果共用一条路径，意味着权限决断需要"按 YAML 内容选档"——但 YAML 内容的可信度恰恰是要判定的对象，这是循环依赖。两条独立路径把"可信源"和"不可信源"在物理层面分开，从根本上消除循环。
+
+**为什么 pull_request_target 锁默认分支而非 base 分支？** 因为 base 由 PR 创建者选择——如果以 base 为信任根，攻击者只需把 base 指向一个尚未修复同类漏洞的旧分支，就能在那个分支的 yaml 里执行。默认分支是仓库的唯一权威分支，把信任锚收窄到这一个 ref，维护者只要保住默认分支的 CI 配置安全就够了，不用清理每个旧分支。这条 2025-12-8 的收紧（见 10.4）正是这条逻辑的落实。
+
+### 3.14.10 关联与陷阱
+
+- 与 3.10.2 的对照表是同一组事实的"用户视角"，本节是"实现视角"。两者一致。
+- 与 10.4 的 pwn request 攻击链：那里讲"用户怎么避免漏洞"，这里讲"平台怎么从实现上阻断漏洞"。两个视角合起来覆盖完整的安全模型。
+- 与 2.3.1 的三档信任分类：路径 B 锁定默认分支，是"锁定默认分支档"的具体落实；路径 A 用预合并树，是"跟随触发代码档"的落实。
+
 ## 本章要点收束
 
 - 触发判定按"事件类型 → activity type → skip 标记 → branches/tags → paths"五级决策树；任一关卡跳过则不触发，跳过原因不同对应 check 状态不同。
@@ -179,6 +296,7 @@ pull_request 事件下：`GITHUB_REF = refs/pull/N/merge`，`GITHUB_SHA = 预合
 - PR 的 branches 过滤匹配 base 分支名而非 head；按 head 分支区分行为应用 `github.head_ref` 在 job/step 级 if 实现。
 - paths 过滤的 PR diff 用三点比较（head vs merge-base）；超过 1000 commits 时 fail-open 放行，300 文件截断时 fail-closed 可能漏触发。
 - 被过滤器跳过的 workflow 留 Pending check，required 时阻塞 PR 合并；标准应对是配同名占位 workflow。
+- pull_request 与 pull_request_target 在服务端走**两条物理隔离的并行路径**：前者读预合并树、受限上下文，后者读默认分支、特权上下文。要复刻这套语义，必须守住"PRT 的定义来源与默认 checkout 100% 来自默认分支"这条不变量，并配齐三道安全闸（详见 3.14）。
 
 ## 高频疑问
 
