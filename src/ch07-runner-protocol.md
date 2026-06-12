@@ -35,14 +35,7 @@ ARC 是在 Kubernetes 上动态伸缩 self-hosted runner 的官方控制器。�
 
 ### 7.1.5 概念关系图
 
-```mermaid
-flowchart LR
-    GH[GitHub 服务端] -->|job 入队| Q[job 队列<br/>按标签标注]
-    R1[托管 runner<br/>每 job 新机器] -->|长轮询拉取| Q
-    R2[self-hosted runner<br/>常驻自有机器] -->|长轮询拉取| Q
-    R3[ARC 动态 runner<br/>K8s Pod 按需起] -->|长轮询拉取| Q
-    R1 & R2 & R3 -->|执行 + 回传日志状态| GH
-```
+![图 7-1](pic/ch07-runner-protocol/fig-01.png)
 
 读图指引：三类 runner（托管、self-hosted、ARC 动态）做的是同一件事——主动向 job 队列长轮询拉活、干完回传。差别只在机器谁提供、用完是否销毁。记住"都是 runner 来拉、不是服务端去推"这一点，后面的注册、排队、安全边界都顺理成章。
 
@@ -58,31 +51,7 @@ self-hosted runner 上线要先注册：用一个注册 token 把 runner 登记�
 
 ### 二、领取 job 的完整时序
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant GH as GitHub 服务端
-    participant Q as job 队列
-    participant RN as runner（常驻轮询）
-
-    Note over GH,Q: 编排期把 job 放入队列，标注所需标签（runs-on）
-    GH->>Q: job 入队 [self-hosted, linux]
-
-    loop 长轮询
-        RN->>GH: 我在线，标签 [self-hosted, linux, x64]，有活吗
-        alt 有匹配的 job
-            GH->>RN: 派发该 job（定义 + 上下文快照 + 凭据包）
-        else 暂时没有
-            GH-->>RN: 挂住连接，有活再返回
-        end
-    end
-
-    RN->>RN: 准备环境、checkout、逐 step 执行
-    loop 执行期间
-        RN->>GH: 心跳 + 实时日志分块上传
-    end
-    RN->>GH: 回传最终状态、step 结论、job outputs
-```
+![图 7-2](pic/ch07-runner-protocol/fig-02.png)
 
 几条关键事实：
 
@@ -122,17 +91,7 @@ sequenceDiagram
 
 托管 runner 每个 job 都是干净的新机器，self-hosted 不是——上一个 job 留下的进程、临时文件、环境变量、checkout 出来的代码，下一个 job 可能还看得见。
 
-```mermaid
-flowchart LR
-    subgraph 托管
-        J1[job1 新机器] -->|销毁| GONE[彻底清除]
-        J2[job2 又一台新机器] 
-    end
-    subgraph selfhosted["self-hosted"]
-        K1[job1] -->|残留文件/进程| SAME[同一台机器]
-        SAME -->|可能被读到| K2[job2]
-    end
-```
+![图 7-3](pic/ch07-runner-protocol/fig-03.png)
 
 这带来两类风险：功能上，上次的 `node_modules`、缓存可能让这次构建"假成功"或"假失败"；安全上，上次 job 落盘的临时 token、`.env` 可能被这次 job 误读。应对：workflow 开头显式清理工作目录，或改用 ARC 让 runner 用完即弃。
 
@@ -157,19 +116,7 @@ fork PR 携带的是外部贡献者的代码。如果它跑在你的 self-hosted
 
 runner 执行期间持续把日志分块上传，并周期性发心跳。你在 Actions 页面看到的"实时滚动日志"，就是这些日志块近实时呈现的结果。
 
-```mermaid
-sequenceDiagram
-    participant RN as runner
-    participant GH as 服务端
-    participant UI as 你的浏览器
-    loop 每个 step 执行中
-        RN->>GH: 上传日志块 + 心跳
-        GH->>UI: 推送增量日志（实时滚动）
-    end
-    RN->>GH: step 结束 → 上报该 step 的 outcome/conclusion
-    RN->>GH: job 结束 → 上报 job 结论 + outputs
-    GH->>GH: 日志落盘归档，进入保留期
-```
+![图 7-4](pic/ch07-runner-protocol/fig-04.png)
 
 几条事实：
 
@@ -194,15 +141,7 @@ sequenceDiagram
 
 ARC 是跑在 Kubernetes 上的官方控制器。它监听 GitHub 的 job 需求，按需拉起 Pod 作为 runner，job 结束就销毁 Pod。
 
-```mermaid
-flowchart LR
-    GH[GitHub job 队列] -->|有 job 待处理| ARC[ARC 控制器]
-    ARC -->|拉起| P1[runner Pod 1]
-    ARC -->|拉起| P2[runner Pod 2]
-    P1 & P2 -->|领 job 执行| GH
-    P1 -->|job 完成| DEL1[销毁 Pod]
-    P2 -->|job 完成| DEL2[销毁 Pod]
-```
+![图 7-5](pic/ch07-runner-protocol/fig-05.png)
 
 效果：每个 job 都是干净的新 Pod（解决残留问题），数量随负载自动伸缩（解决固定 runner 闲置或不够用），又在用户自己的 K8s 集群里（保留网络位置和硬件控制）。
 

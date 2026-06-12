@@ -51,15 +51,7 @@ env、defaults、permissions 这三个配置可以写在 workflow、job、step �
 
 ### 5.1.5 概念关系图
 
-```mermaid
-flowchart TB
-    EXPR["表达式 ${{ }}"] -->|引用| CTX[12 个上下文]
-    EXPR -->|调用| FN[内置函数<br/>contains / hashFiles / fromJSON ...]
-    CTX -->|就绪时刻| T1[编排期就绪<br/>github vars secrets inputs strategy matrix]
-    CTX -->|就绪时刻| T2[运行期才填充<br/>env job steps runner needs ...]
-    EXPR -->|求值时刻取决于字段| F1[编排期字段<br/>runs-on if strategy concurrency]
-    EXPR -->|求值时刻取决于字段| F2[运行期字段<br/>run with env name]
-```
+![图 5-1](pic/ch05-contexts/fig-01.png)
 
 读图指引：左边 12 个上下文按"何时就绪"分两拨，右边字段按"何时求值"分两拨。一个表达式能不能用，就看这两拨在时间上对不对得上——编排期的字段去引用运行期才就绪的上下文（比如 `runs-on` 引用 `secrets`），必然落空。这是全章的总纲。
 
@@ -67,24 +59,7 @@ flowchart TB
 
 把序章那张全生命周期时序图聚焦到表达式求值这一段，能清楚看到 `${{ }}` 在两个时刻、两台主体之间是怎么被处理的。官方文档对这个过程有一句直白的描述：if 判断由 GitHub Actions 处理，结果为真时 job 才被派发到 runner；job 到了 runner 之后，step 才执行、才引用 runner 上的 `$GITHUB_REF`。这句话就是下面这张图的文字版。
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant GH as GitHub 服务端（编排期）
-    participant RN as Runner（运行期）
-
-    Note over GH: 创建 run
-    GH->>GH: 求值 job 级字段：runs-on、if、strategy、<br/>concurrency、environment、container
-    Note over GH: 此刻无 runner，无 step 输出，secrets 未注入
-    GH->>GH: 展开 matrix → 一组 job 实例
-    GH->>GH: 决断 permissions，选定要注入的 secrets
-
-    GH-->>RN: 派发 job（带定义、上下文快照、凭据包）
-
-    Note over RN: 此刻机器、环境、secrets 已就位
-    RN->>RN: 逐 step 求值：run、with、env、step 级 if、name
-    RN->>RN: steps / job / runner / needs 等上下文随执行填充
-```
+![图 5-2](pic/ch05-contexts/fig-02.png)
 
 这张图解释了本章开头的问题。`runs-on` 在第 2 步求值——那一刻 secrets 还在服务端的保险箱里，根本没发往任何地方，所以 `runs-on: ${{ secrets.X }}` 拿不到值。`run` 在派发之后求值——secrets 已经随凭据包到了 runner，所以 `run: deploy --token ${{ secrets.X }}` 能拿到值。
 
@@ -194,22 +169,7 @@ pull_request 这一行是高频坑：`github.sha` 是预合并提交，不是 PR
 
 这三个配置都能写在 workflow、job、step 三层（permissions 不能写 step 级）。覆盖规则有两种，不能混为一谈。
 
-```mermaid
-flowchart TB
-    subgraph W["workflow 级"]
-        WE["env: 全局默认"]
-        WP["permissions: 全局基线"]
-    end
-    subgraph J["job 级"]
-        JE["env: 同名覆盖 workflow 级"]
-        JP["permissions: 整组替换 workflow 级"]
-    end
-    subgraph S["step 级"]
-        SE["env: 同名再覆盖"]
-    end
-    WE --> JE --> SE
-    WP --> JP
-```
+![图 5-3](pic/ch05-contexts/fig-03.png)
 
 **env 是同名键覆盖、其余继承**。job 级 env 定义了 `FOO`，覆盖 workflow 级的 `FOO`；workflow 级还有个 `BAR` 没被 job 重定义，job 里照样能读到 `BAR`。这是常规的就近覆盖。
 

@@ -51,31 +51,7 @@ ChatOps 是通过聊天或评论触发运维操作的模式——例如在 PR �
 
 ### 4.1.5 概念关系图
 
-```mermaid
-flowchart TB
-    subgraph 时间驱动
-        S[schedule]
-    end
-    subgraph 人工或外部API驱动
-        WD[workflow_dispatch]
-        RD[repository_dispatch]
-    end
-    subgraph 上游驱动
-        WR[workflow_run]
-    end
-    subgraph 仓库元数据驱动
-        IC[issue_comment]
-        PRC[pull_request_review_comment]
-    end
-    S -.读默认分支.- DEF[默认分支 yaml]
-    WD -.可触发性看默认分支<br/>执行版本看所选 ref.- DEF
-    RD -.读默认分支.- DEF
-    WR -.读默认分支.- DEF
-    IC -.读默认分支.- DEF
-    PRC -.读默认分支.- DEF
-    classDef def fill:#fff8dc,stroke:#daa520
-    class DEF def
-```
+![图 4-1](pic/ch04-special-triggers/fig-01.png)
 
 本章五类事件全部以默认分支为定义读取基准——因为它们的触发者要么不是"正在提交代码的人"（schedule、dispatch、外部 API），要么是"任何人"（评论者），不能用触发侧的代码作为信任根。这是篇 2 三档信任分类中"锁定默认分支档"与"显式指定档"的具体落实。
 
@@ -83,15 +59,7 @@ flowchart TB
 
 本章五类事件共享一条简化的执行链路（与篇 3 的 on/types/skip/branches/paths 五级判定相比，本章事件大多无 branches/paths 过滤）：
 
-```mermaid
-flowchart TD
-    A[特定条件出现<br/>时刻到 / 用户操作 / API 调用 / 上游完成 / 评论] --> B[读默认分支或所选 ref 的 yaml]
-    B --> C{on: 是否含此事件类型?}
-    C -- 否 --> X[不触发]
-    C -- 是 --> D{是否有 types 过滤?}
-    D -- 命中 --> R[创建 workflow run<br/>运行在默认分支或所选 ref 的上下文]
-    D -- 否 --> X
-```
+![图 4-2](pic/ch04-special-triggers/fig-02.png)
 
 读图指引：和篇 3 那条五级判定链比，本章事件大多省去了 branches/paths 过滤——只走"事件类型 + types"两关，过了就在默认分支（或所选 ref）的上下文里创建 run。
 
@@ -105,14 +73,7 @@ flowchart TD
 
 ### 二、运行机制
 
-```mermaid
-flowchart LR
-    A[默认分支上的 cron 声明] -->|注册| B[平台调度器]
-    B -->|到点| C{仓库活跃?}
-    C -- 否：连续 60 天<br/>无活动 --> D[自动停用<br/>UI 提示可重新启用]
-    C -- 是 --> E[以默认分支最新 SHA 创建 run]
-    E --> F[高负载时可能延迟<br/>非准时保证]
-```
+![图 4-3](pic/ch04-special-triggers/fig-03.png)
 
 **只认默认分支**。schedule 的定义来源 ref 是默认分支——非默认分支上写的 cron 完全不进入调度器，也不参与运行。详见篇 2 的 2.3。
 
@@ -196,20 +157,7 @@ inputs 支持的类型：`string`、`boolean`、`number`、`choice`、`environme
 
 **可触发性与执行版本两步分离**——这是 dispatch 最容易混淆的机制：
 
-```mermaid
-sequenceDiagram
-    participant U as 用户（UI 或 API）
-    participant GH as GitHub
-    Note over GH: 第一步 可触发性判定
-    GH->>GH: 默认分支上是否有该 workflow 文件，且文件含 on.workflow_dispatch？
-    alt 默认分支上不存在
-        GH-->>U: UI 看不到该 workflow，API 返回 not found
-    else 存在
-        U->>GH: 触发，选择 ref（默认是默认分支）
-        Note over GH: 第二步 执行版本选择
-        GH->>GH: 读所选 ref 树上的 workflow 文件并运行
-    end
-```
+![图 4-4](pic/ch04-special-triggers/fig-04.png)
 
 意思是：**判断 workflow 能否被手动触发，看默认分支**；**真正运行的是哪份代码、哪份 yaml，由触发时选的 ref 决定**。
 

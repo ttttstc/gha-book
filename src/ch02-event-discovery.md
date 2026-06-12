@@ -47,14 +47,7 @@ ref（reference）是 Git 引用，是分支、标签等的统一抽象。常见
 
 ### 2.1.4 概念关系图
 
-```mermaid
-flowchart LR
-    E["事件 发生"] --> S{"按事件类型<br/>选定义来源 ref"}
-    S --> T["读该 ref 对应的 commit 树<br/>下 .github/workflows/ 的全部 yaml"]
-    T --> P["逐文件解析 on:<br/>命中则创建 run<br/>详见篇 3"]
-    classDef key fill:#fff8dc,stroke:#daa520
-    class S,T key
-```
+![图 2-1](pic/ch02-event-discovery/fig-01.png)
 
 读图指引：高亮的两步是关键——先按事件类型选定 ref，再读那个 ref 对应的代码树。整个发现流程就是"选树 → 读树 → 解析 on"，下面 2.3 会把"选哪棵树"的规则铺成完整矩阵。
 
@@ -62,20 +55,7 @@ flowchart LR
 
 事件到达 GitHub Actions 后，发现阶段的完整动作如下：
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant E as 事件源（push / PR / 定时 / API）
-    participant S as GitHub Actions 服务
-    participant G as Git 存储
-    E->>S: 事件发生（携带 repo、ref、SHA 等要素）
-    S->>S: 按事件类型确定定义来源 ref（详见 2.3 矩阵）
-    S->>G: 解析来源 ref → commit SHA
-    S->>G: 读取该 SHA 树中 .github/workflows/ 下所有 .yml/.yaml
-    G-->>S: 返回文件清单与内容
-    S->>S: 逐文件解析 on 配置（进入篇 3 的触发判定）
-    S->>S: 对命中的每个 workflow 创建 workflow run
-```
+![图 2-2](pic/ch02-event-discovery/fig-02.png)
 
 发现阶段有两条贯穿性质：
 
@@ -106,16 +86,7 @@ sequenceDiagram
 
 把矩阵里的 10 类事件按"定义来源 ref 的语义"重新归类，会发现它们其实分成三档：
 
-```mermaid
-flowchart TD
-    EV[事件] --> C{触发者是谁？}
-    C -->|对仓库已有 push/PR 权限| F["跟随触发代码档<br/>push、pull_request 合并树"]
-    C -->|可能是任何人<br/>评论者、定时器、外部 API| L["锁定默认分支档<br/>schedule、issue_comment、<br/>workflow_run、repository_dispatch"]
-    C -->|已通过仓库写权限校验| E["显式指定档<br/>workflow_dispatch、workflow_call"]
-    F -->|信任级别| F2[直接信任：触发者本就有权改这份 workflow]
-    L -->|信任级别| L2[最高保守：不信任触发者，<br/>用主仓权威版本]
-    E -->|信任级别| E2[用户负责：触发者自选 ref，<br/>自担责任]
-```
+![图 2-3](pic/ch02-event-discovery/fig-03.png)
 
 读图指引：顺着"触发者是谁"往下分三条路——有写权限的人（push、PR）、可能是任何人（评论、定时、外部 API）、已验证写权限的人（dispatch、call），分别落到"直接信任、最高保守、用户负责"三档。抓住这个分法，2.3 矩阵里十类事件该读哪棵树就有了统一逻辑。这三档的设计原因见 2.6 节。
 
@@ -157,20 +128,7 @@ fork PR 在此基础上叠加安全收口，见 2.4。
 
 `workflow_dispatch` 是矩阵中唯一一个"每次触发都允许用户选 ref"的事件。它的判定分两步：
 
-```mermaid
-sequenceDiagram
-    participant U as 用户（UI 或 API）
-    participant GH as GitHub
-    Note over GH: 第一步 可触发性判定
-    GH->>GH: 检查默认分支上是否有该 workflow 文件<br/>且文件包含 on.workflow_dispatch
-    alt 文件不存在于默认分支
-        GH-->>U: UI 上看不到该 workflow，API 报 not found
-    else 存在
-        U->>GH: 触发，指定 ref（默认是默认分支）
-        Note over GH: 第二步 执行版本选择
-        GH->>GH: 读所选 ref 树上的 workflow 文件并运行
-    end
-```
+![图 2-4](pic/ch02-event-discovery/fig-04.png)
 
 也就是说：判断这个 workflow 能不能被手动触发，看默认分支；真正运行的是哪份代码、哪份 yaml，由触发时选的 ref 决定。
 

@@ -168,18 +168,7 @@ paths 过滤分两层：判定规则与变更集计算。
 
 三点比较 vs 两点比较的视觉解释：
 
-```mermaid
-gitGraph
-    commit id: "base-1"
-    commit id: "base-2"
-    branch feature
-    commit id: "f-1"
-    commit id: "f-2"
-    checkout main
-    commit id: "base-3 别人合入"
-    checkout feature
-    commit id: "f-3 你的最新"
-```
+![图 3-4](pic/ch03b-branch-path-filter/fig-01.png)
 
 - **三点比较（PR 用）**：feature 的 f-3 vs **base-2**（feature 与 main 分叉处，即 merge-base）。度量"feature 这条线上自己改了什么"——f-1、f-2、f-3 这三个 commit 的总变化。"别人合入"的 base-3 不在变更集里。
 - **两点比较（推已有分支用）**：直接比较两个 SHA，例如向 main push 时比较 base-2 vs base-3。

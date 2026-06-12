@@ -73,23 +73,7 @@ pull_request 事件下：`GITHUB_REF = refs/pull/N/merge`，`GITHUB_SHA = 预合
 
 二者**事件触发条件、可用过滤器基本一致**，区别在执行上下文与权限：
 
-```mermaid
-flowchart LR
-    subgraph PR["pull_request"]
-        P1[读哪份 yaml：<br/>预合并树]
-        P2[默认 checkout：<br/>预合并提交]
-        P3[fork 来源时<br/>GITHUB_TOKEN：只读]
-        P4[fork 来源时<br/>secrets：不注入]
-    end
-    subgraph PRT["pull_request_target"]
-        T1[读哪份 yaml：<br/>base 默认分支]
-        T2[默认 checkout：<br/>base 默认分支代码]
-        T3[fork 来源时<br/>GITHUB_TOKEN：读写]
-        T4[fork 来源时<br/>secrets：注入]
-    end
-    PR -. 安全风险低 .-> SAFE[跑 CI 测试构建]
-    PRT -. 安全风险高 .-> RISK[label PR 评论 PR<br/>需谨慎防 pwn request]
-```
+![图 3-5](pic/ch03c-skip-reference/fig-01.png)
 
 详见篇 10 的 pull_request_target 与 pwn request 攻击面。
 

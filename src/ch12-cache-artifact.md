@@ -27,19 +27,7 @@ artifact 是 workflow 主动产出、要保留下来的文件——构建出的�
 
 ### 12.1.3 概念关系图
 
-```mermaid
-flowchart TB
-    subgraph CACHE["cache：加速层"]
-        C1["key 命中 → 还原依赖"]
-        C2["未命中 → 重新装（照样能跑）"]
-        C3["可被逐出"]
-    end
-    subgraph ART["artifact：交付物"]
-        A1["上传产出文件"]
-        A2["保留期内保证可下载"]
-        A3["跨 job / 跨 run 取用"]
-    end
-```
+![图 12-1](pic/ch12-cache-artifact/fig-01.png)
 
 读图指引：左右两栏就是 cache 和 artifact 的性格写照——cache 那栏的关键词是"命中/未命中/可被逐出"（丢了能扛），artifact 那栏是"保留期内保证可下载"（丢了要命）。记住这一栏对一栏的反差，12.4 的选型判据"丢了 job 还能不能跑"就是从这里来的。
 
@@ -65,19 +53,7 @@ steps:
 
 **key 精确匹配，restore-keys 前缀回退**：
 
-```mermaid
-flowchart TD
-    START["job 开始，查缓存"] --> EXACT{key 精确命中?}
-    EXACT -->|是| HIT["还原该缓存（hit）"]
-    EXACT -->|否| PREFIX{restore-keys 前缀匹配?}
-    PREFIX -->|有| PARTIAL["还原最近的前缀匹配缓存（partial hit）"]
-    PREFIX -->|无| MISS["未命中，job 照常跑"]
-    HIT --> RUN[执行]
-    PARTIAL --> RUN
-    MISS --> RUN
-    RUN --> SAVE{key 在本次未命中?}
-    SAVE -->|是| WRITE["job 成功结束时，<br/>用 key 保存新缓存"]
-```
+![图 12-2](pic/ch12-cache-artifact/fig-02.png)
 
 - key 用 `hashFiles(lock 文件)` 是标准做法——锁文件变了 key 就变，自动失效旧缓存。
 - restore-keys 提供前缀回退：精确 key 没命中时，用 `npm-` 前缀找最近的一个缓存还原，至少不用从零装。
@@ -87,13 +63,7 @@ flowchart TD
 
 缓存不是仓库级全局共享的，它有分支作用域。一个 feature 分支创建的缓存，**其他 feature 分支读不到**。缓存的可见范围是：当前分支 + base 分支 / 默认分支。
 
-```mermaid
-flowchart TB
-    DEF["默认分支 main 的缓存"] --> FA["feature-A 能读 main 的缓存"]
-    DEF --> FB["feature-B 能读 main 的缓存"]
-    FA -.feature-A 自己存的缓存.-> FAX["feature-B 读不到"]
-    FB -.feature-B 自己存的缓存.-> FBX["feature-A 读不到"]
-```
+![图 12-3](pic/ch12-cache-artifact/fig-03.png)
 
 这是防缓存投毒的安全设计：如果缓存全仓库共享，一个恶意 PR 就能往缓存里塞被污染的依赖，毒害其他所有分支的构建。分支作用域把缓存隔离开，PR 分支的缓存影响不到主干。
 
@@ -131,13 +101,7 @@ key 精确匹配 + restore-keys 前缀回退，是"理想命中"与"次优命中
 
 ### 二、运行机制
 
-```mermaid
-flowchart LR
-    J1["build job<br/>upload-artifact"] -->|存到 run 级存储| STORE[(artifact 存储)]
-    STORE -->|同 run 内| J2["deploy job<br/>download-artifact"]
-    STORE -->|跨 run，经 API| OTHER["其他 run / workflow_run 下游"]
-    STORE -->|保留期内| HUMAN["人工从 UI 下载"]
-```
+![图 12-4](pic/ch12-cache-artifact/fig-04.png)
 
 - **跨 job**：build job 上传，deploy job（同一 run）下载——这是 job 间传文件的标准方式（job 不共享文件系统，篇 1）。
 - **跨 run**：通过 API 或 workflow_run 的 `artifacts_url` 取上游 run 的 artifact——fork PR 安全模式靠这条（篇 4、篇 10）。

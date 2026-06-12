@@ -43,25 +43,7 @@
 
 ### 13.1.3 概念关系图
 
-```mermaid
-flowchart TB
-    RUNNER["runner（篇 7）"]
-    subgraph JOB["一个 job 的生命周期内"]
-        direction TB
-        NET["job 专属 Docker 网络"]
-        STEP["step 执行体<br/>run 脚本 / action"]
-        SVC1["服务容器 postgres"]
-        SVC2["服务容器 redis"]
-        STEP -->|连接| SVC1
-        STEP -->|连接| SVC2
-        SVC1 -.->|同网络| NET
-        SVC2 -.->|同网络| NET
-        STEP -.->|同网络| NET
-    end
-    RUNNER -->|job 开始时启动| SVC1
-    RUNNER -->|job 开始时启动| SVC2
-    RUNNER -->|job 结束时整体销毁| JOB
-```
+![图 13-1](pic/ch13-service-containers/fig-01.png)
 
 读图指引：抓三点——①服务容器和 step 在同一次 job 内、同一个 Docker 网络里；②启动与销毁都由 runner 按 job 边界托管，你不写任何清理逻辑；③step 与服务之间是"连接"关系，连接地址取决于 step 跑在哪（见 13.3）。
 
@@ -69,27 +51,7 @@ flowchart TB
 
 服务容器的完整时序，从 job 拿到 runner 那一刻开始：
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant GH as GitHub 服务端
-    participant RN as Runner
-    participant SVC as 服务容器
-    participant ST as step 执行体
-    GH-->>RN: 派发 job（含 services 定义，篇 7）
-    RN->>SVC: 按 image 拉镜像、创建专属网络
-    RN->>SVC: 启动服务容器，应用 ports / env / options
-    loop 健康检查（若配了 --health-cmd）
-        RN->>SVC: 执行 health-cmd
-        SVC-->>RN: 健康 / 未就绪
-    end
-    Note over RN,SVC: 健康检查通过前，step 不开始
-    RN->>ST: 启动 step
-    ST->>SVC: 连接服务（localhost 或 服务名，见 13.3）
-    ST-->>RN: step 结束
-    RN->>SVC: 停止并移除服务容器、删除网络
-    RN-->>GH: 上报 job 结论
-```
+![图 13-2](pic/ch13-service-containers/fig-02.png)
 
 读图指引：①第 5–8 步的健康检查是"step 不会连到一个还没起好的数据库"的保证，但仅在配了健康检查时成立（13.4）；②服务容器在第一个 step 之前就已启动，不是"用到时才起"；③销毁发生在 job 结束，与 step 成败无关——失败的 job 同样会清理服务容器。
 
@@ -109,18 +71,7 @@ sequenceDiagram
 
 两种情况的拓扑对照：
 
-```mermaid
-flowchart LR
-    subgraph A["情况一：job 配了 container"]
-        direction LR
-        JC["job 容器<br/>step 在此"] -->|"postgres:5432"| PGA["postgres 容器"]
-    end
-    subgraph B["情况二：job 在 runner 宿主机"]
-        direction LR
-        HOST["runner 宿主机<br/>step 在此"] -->|"localhost:5432"| MAP["宿主端口 5432"]
-        MAP -->|ports 映射| PGB["postgres 容器"]
-    end
-```
+![图 13-3](pic/ch13-service-containers/fig-03.png)
 
 读图指引：只看一个判断点——你的 job 有没有 `container:`。有就用服务名连、不必映射端口；没有就用 `localhost` 连、且服务必须写 `ports`。把这两种情况记反，是"测试连不上数据库"的头号原因。
 

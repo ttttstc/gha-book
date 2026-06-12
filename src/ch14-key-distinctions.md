@@ -21,15 +21,7 @@
 
 Pull Request 是 SHA 混淆的重灾区，因为同一时刻有四个不同的 commit 并存：
 
-```mermaid
-flowchart TB
-    MB["merge-base<br/>head 与 base 的分叉处"]
-    MB --> BASE["base.sha<br/>base 分支最新提交"]
-    MB --> HEAD["head.sha<br/>head 分支最新（PR 提议代码）"]
-    BASE --> MERGE["github.sha<br/>预合并提交（试合并 head+base）"]
-    HEAD --> MERGE
-    MERGE -.->|"actions/checkout 默认检出"| CO["step 看到的'合并后的样子'"]
-```
+![图 14-1](pic/ch14-key-distinctions/fig-01.png)
 
 读图指引：四个 SHA 的关系一目了然——`merge-base` 是 head 与 base 的分叉点；`base.sha`、`head.sha` 各是两条线的最新提交；而 `github.sha` 是平台把 head 试合并进 base 生成的**预合并提交**，不在原有任何一条线上。`actions/checkout` 默认检出的正是这个预合并提交，所以 step 看到的是"合并后的样子"，而非 PR 提议的原始代码。
 

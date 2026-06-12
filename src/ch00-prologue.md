@@ -35,31 +35,7 @@ GitHub Actions 的官方文档由几百个页面组成，回答的是"这个字�
 
 GitHub Actions 的执行模型可以分为四个层次，事件自上而下穿过四层完成一次 run：
 
-```mermaid
-flowchart LR
-    subgraph 事件层["事件层"]
-        E1[push / PR / tag]
-        E2[schedule / dispatch]
-        E3[评论 / 外部 API]
-    end
-    subgraph 编排层["编排层 GitHub 服务端"]
-        D["workflow 发现<br/>篇 2"] --> M["触发判定<br/>篇 3 / 4"]
-        M --> R["run 初始化<br/>上下文构建<br/>篇 5"]
-        R --> O["Job DAG 调度<br/>篇 6"]
-    end
-    subgraph 执行层["执行层 Runner"]
-        Q["取 job<br/>篇 7"] --> S["Step 执行<br/>篇 8"]
-        S --> P["数据协议<br/>篇 9"]
-    end
-    subgraph 信任层["信任与数据层 贯穿"]
-        T["Token / Secrets<br/>篇 10"]
-        C["缓存 / 制品<br/>篇 12"]
-        U["复用与传递<br/>篇 11"]
-    end
-    事件层 --> 编排层 --> 执行层
-    信任层 -.约束.- 编排层
-    信任层 -.约束.- 执行层
-```
+![图 0-1](pic/ch00-prologue/fig-01.png)
 
 一个核心心智模型贯穿全书：**GitHub Actions 是"服务端编排 + Runner 执行"的分离架构**。服务端决定"跑什么、什么时候跑、给什么权限"，Runner 只负责"怎么跑"。几乎所有反直觉行为，根源都在"这一步发生在哪一侧、用哪份信任"。
 
@@ -67,23 +43,7 @@ flowchart LR
 
 下面这张时序图贯穿全书，每一步标注了对应的篇章，读到具体行为时可回头对照位置：
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant EV as 事件
-    participant GH as GitHub 服务端
-    participant RN as Runner
-    EV->>GH: 事件到达 篇 2
-    GH->>GH: 确定定义来源 ref → 读树 → 发现 workflow 篇 2
-    GH->>GH: on 匹配 + branches/paths 过滤 篇 3 / 4
-    GH->>GH: 创建 run；编排期表达式求值 篇 5
-    GH->>GH: 构建 Job DAG；matrix 展开；concurrency 判定 篇 6
-    GH-->>RN: job 排队，runner 长轮询取得 篇 7
-    RN->>RN: 逐 step 执行；运行期表达式求值 篇 8
-    RN->>RN: 环境文件协议传递数据 篇 9
-    RN-->>GH: 日志、状态、输出回传 篇 7 / 9
-    GH->>GH: 失败传播；后续 job 调度；终态归档 篇 6 / 8
-```
+![图 0-2](pic/ch00-prologue/fig-02.png)
 
 记住其中两条分界线：
 

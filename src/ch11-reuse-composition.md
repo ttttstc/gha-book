@@ -33,14 +33,7 @@ caller 是发起调用的一方（调用可重用工作流的那个 workflow）�
 
 ### 11.1.4 概念关系图
 
-```mermaid
-flowchart TB
-    CALLER["caller workflow"] -->|uses: org/repo/.github/workflows/x.yml@ref| CALLEE["callee（可重用工作流）"]
-    CALLER -->|with: 显式传| IN[inputs → callee 可读]
-    CALLER -->|secrets: inherit 或逐个| SEC[secrets → callee 可读]
-    CALLER -. workflow 级 env 不透传 .-> X[callee 读不到 caller 的 env]
-    CALLEE -->|on.workflow_call.outputs| OUT[outputs → caller 可读]
-```
+![图 11-1](pic/ch11-reuse-composition/fig-01.png)
 
 读图指引：注意箭头的虚实——实线（inputs、secrets、outputs）是能过边界的，且都得显式声明；那条虚线（顶层 env）是过不去的。这张图就是本章一句话总纲"默认不透传、要传就显式传"的图解，11.3 会把每种上下文的具体行为列成全表。
 
@@ -120,27 +113,7 @@ jobs:
 | `vars` | 取 **caller 仓库**的 vars | callee 自己仓库的 vars 不生效 |
 | `outputs` | callee 经 `on.workflow_call.outputs` 导出，caller 读 | 反向传递 |
 
-```mermaid
-flowchart TB
-    subgraph CALLER["caller"]
-        G1["github: 本次事件"]
-        E1["env: FOO=bar"]
-        V1["vars: caller 仓库的"]
-        S1["secrets: caller 的"]
-    end
-    subgraph CALLEE["callee（可重用工作流）"]
-        G2["github = caller 的（恒等）"]
-        E2["env: 读不到 caller 的 FOO"]
-        V2["vars = caller 仓库的"]
-        S2["secrets: 仅 inherit 或显式传来的"]
-        IN2["inputs: caller 经 with 传来的"]
-    end
-    G1 ==>|恒为 caller| G2
-    E1 -. 不透传 .-> E2
-    V1 ==>|用 caller 仓库的| V2
-    S1 ==>|inherit/显式，一层| S2
-    CALLER ==>|with| IN2
-```
+![图 11-2](pic/ch11-reuse-composition/fig-02.png)
 
 逐条要点：
 
@@ -169,17 +142,7 @@ flowchart TB
 | secrets 传递 | 经 secrets: inherit/显式 | 不直接接收 secrets，靠 env 传入 |
 | 适合 | 封装完整流程（构建+测试+部署） | 封装一段常用 step 序列（装环境+缓存） |
 
-```mermaid
-flowchart LR
-    subgraph RW["可重用工作流（job 级）"]
-        direction TB
-        RWJOB["作为独立 job 跑<br/>自己的 runner"]
-    end
-    subgraph CA["composite action（step 级）"]
-        direction TB
-        CASTEP["展开成几个 step<br/>共享调用方 job 的 runner"]
-    end
-```
+![图 11-3](pic/ch11-reuse-composition/fig-03.png)
 
 选择标准：要封装"一整条流程"（多个 job、要 matrix、要独立调度）→ 可重用工作流；要封装"一串常用步骤"（在某个 job 里复用）→ composite action。
 
