@@ -1,6 +1,6 @@
 # C1–C2　CI 基础 / 缓存与提速
 
-每个案例的 YAML 都可直接复制，不省略任何必需行。占位符用尖括号 `<...>` 标出，在拆解里集中说明。每个案例固定六段：适用判断 → 完整配置 → 逐块拆解 → 优秀实践与反模式 → 常见坑 → 对应原理。
+每个案例的 YAML 都可直接复制，不省略任何必需行。占位符用尖括号 `<...>` 标出，在拆解里集中说明。每个案例固定六段：适用判断 → 完整配置 → 逐块拆解 → 优秀实践与反模式 → 常见坑 → 对应原理。本章案例的官方出处统一沉淀在第一部分对应节，由每案末尾的对应原理一行给入口，正文不逐句堆链接。
 
 ---
 
@@ -42,11 +42,11 @@ jobs:
 
 **逐块拆解**：
 
-- `on` 同时订阅 push 到 main 与 PR 到 main。push 显式限定 `branches: [main]`，避免功能分支 push 与 PR 各跑一遍（呼应 3.3 的双跑问题）。
-- `permissions: contents: read` 把 GITHUB_TOKEN 收敛为只读——它是整组替换，写了一项、未列出的全部变 none（原理见 5.7、10.2）。
-- `concurrency` 按"workflow + PR 来源分支"分组，`cancel-in-progress: true` 让新 push 取消同 PR 的旧跑，省算力（原理见 6.5）。`github.head_ref || github.ref` 兼顾 PR（有 head_ref）与 push（用 ref）。
-- `timeout-minutes: 15` 显式设短超时——默认 360 分钟太长，挂死的 job 会白烧额度（原理见篇 8）。
-- `cache: npm` 让 setup-node 按 lockfile 哈希缓存依赖（原理见篇 12）；`npm ci` 按 lockfile 精确安装，保证可复现；`--if-present` 让没有 lint/build 脚本的项目跳过而不报错。
+- `on` 同时订阅 push 到 main 与 PR 到 main，两者分工不同：PR 到 main 是"合并前在预合并提交上拦一道"——跑的是 head 与 base 试合并后的树，测的是"合并后的样子"而非 head 本身；push 到 main 是"真合进主干后再跑一遍"，兜住那些绕过 PR 直推的提交。push 显式限定 `branches: [main]`，是为了不让功能分支的每次 push 也触发——否则功能分支推一次、提 PR 又一次，同一份代码白跑两遍（呼应 3.3 的双跑问题）。
+- `permissions: contents: read` 把这个 workflow 的 GITHUB_TOKEN 收敛为只读。要紧的是它**整组替换**：只要写了 `permissions`，没列出的权限一律变 none，而不是在仓库默认值上叠加（原理见 5.7、10.2）。跑测试只需读代码，只读就够；真要写（发 release、推包）再在那个 job 单独提权，不要在顶层放宽。
+- `concurrency` 按"workflow 名 + PR 来源分支"组成并发组键，`cancel-in-progress: true` 让同一 PR 的新 push 自动取消还在跑的旧 run、只留最新一次，省算力也更快出结果（原理见 6.5）。键里 `github.head_ref || github.ref` 是为兼容两类事件：PR 事件有 `head_ref`（来源分支名），push 事件没有、退回用 `github.ref`；不拼上 `github.workflow` 的话，别的 workflow 撞上同名组会误取消本 run。
+- `timeout-minutes: 15` 给 job 设硬上限。不写就用默认 360 分钟——一个卡死的 step（等输入、死循环、网络挂起）能白占 runner 六小时、烧光额度（原理见篇 8）。按项目实际耗时设个略有余量的值即可。
+- 末尾几个 step 是 CI 主体：`cache: npm` 让 setup-node 按 lockfile 哈希缓存 npm 下载目录，命中就秒级还原（原理见篇 12）；`npm ci` 按 `package-lock.json` 精确安装（不同于 `npm install` 可能解析出新版本），保证每次环境一致、可复现；`npm run lint`/`build` 带 `--if-present`，让没有这两个脚本的项目自动跳过而非报错。任一 step 以非零码退出，job 即失败、后续默认 step 跳过（原理见篇 8）。
 
 **优秀实践与反模式**：
 
@@ -99,10 +99,10 @@ jobs:
 
 **逐块拆解**：
 
-- `matrix` 把 `os`(3) × `node`(3) 展开成 9 个组合，再用 `exclude` 删掉 1 个，最终 8 个独立 job 并行——每个组合是完全独立的机器（原理见 6.3）。
-- `runs-on: ${{ matrix.os }}` 让每个组合落到对应系统；`node-version: ${{ matrix.node }}` 注入该组合的版本。
-- `fail-fast: false` 关掉"一个组合失败就取消全组"，让你一次看清所有平台的失败（原理见 6.4）。
-- `exclude` 在笛卡尔积之上删除指定组合，是收敛维度的标准手段（原理见 6.3 的"先排除后包含"）。
+- `strategy.matrix` 声明 `os`(3 个值) 与 `node`(3 个值) 两维，平台先算笛卡尔积得 9 个组合，再应用 `exclude` 删掉 `macos+18` 这一个，最终展开成 8 个 job 实例并行（原理见 6.3）。这 8 个是**完全独立**的 job——各自一台机器、各自的环境与缓存，互不共享状态。展开发生在 run 创建时、派发之前，所以 8 个实例的名字（如 `test (ubuntu-latest, 20)`）一开始就全列在 run 页面上。
+- `runs-on: ${{ matrix.os }}` 把每个实例落到它那一维指定的系统，`node-version: ${{ matrix.node }}` 注入它的版本号。matrix 的取值在编排期就已确定，所以能用在 `runs-on` 这种编排期字段里（不像 secrets 要等运行期才注入）。
+- `fail-fast: false` 关掉默认的"任一组合失败就立即取消同组其余进行中/排队的实例"。调试兼容性时这很关键——你要一次看清"哪些平台/版本挂了、哪些过了"，而不是第一个失败就掐断、只看到一半信息（原理见 6.4）。稳定后可删掉这行回到默认 `true`，让公共失败尽早止损省钱。
+- `exclude` 在笛卡尔积之上做减法，删掉不需覆盖的组合（这里假定 macOS 上不再支持 Node 18）。它与 `include`（做加法：追加新组合、或给已有组合补字段）配合，顺序是"先排除后包含"，能精确表达"几乎所有组合，但去掉这两个、再单独加一个特例"（原理见 6.3）。
 
 **优秀实践与反模式**：
 
@@ -150,8 +150,9 @@ jobs:
 
 **逐块拆解**：
 
-- `cache: npm` 让 setup-node 自动缓存 npm 的下载缓存目录，缓存 key 基于 lockfile 哈希——lockfile 不变就命中、变了就重建（原理见篇 12 的 key 与 restore-keys）。
-- 这是依赖缓存最省事的写法；需要缓存非依赖目录（构建产物、编译中间件）时用独立的 `actions/cache`，见 C2-4。
+- `cache: npm` 是 setup-node 内置的缓存开关，它替你完成几件事：定位 npm 的下载缓存目录、用 `package-lock.json` 哈希算出 cache key、job 开始时尝试恢复、结束时按需保存（原理见篇 12 的 key 与 restore-keys）。lockfile 没变就命中、秒级还原；一升级依赖、哈希变了、key 不命中，就重新下载并存一份新缓存。
+- 它缓存的是 npm 的**下载缓存**（`~/.npm`）而非 `node_modules`，所以恢复后仍要跑 `npm ci`，只是 ci 能直接用本地缓存的包、省掉网络下载——这也是它与"直接缓存 node_modules"（见 C2-4）的分别。
+- 内置缓存最省事、最不易出错：key 由 action 替你绑定到 lockfile，不会出现"依赖更新了还命中旧缓存"。要缓存非依赖目录（构建产物、`~/.gradle`、`target/`）时，才上独立的 `actions/cache` 自己管 key（见 C2-4）。
 
 **优秀实践与反模式**：
 
@@ -228,10 +229,9 @@ jobs:
 
 **逐块拆解**：
 
-- `changes` job 用 `dorny/paths-filter@v3` 算出本次 PR 命中了哪些过滤器，其 `changes` 输出是匹配到的过滤器名的 JSON 数组（如 `["api","web"]`），通过 job 级 `outputs` 暴露给下游（原理见 6.2 的 needs 数据通道、9 章的 outputs 导出）。
-- `test` job 用 `fromJSON(needs.changes.outputs.services)` 把那个数组直接喂给 `matrix.service`——这是"动态矩阵"的标准模式（原理见 6.3）。`if: ... != '[]'` 让无改动时整个 test 被跳过、不占机器。
-- `cache-dependency-path` 把缓存 key 绑到具体服务的 lockfile，各服务缓存互不串味。
-- `ci-required` 用 `if: always()` 恒定运行：把它（而非 `test`）设为分支保护的 required check。test 被跳过时其 result 是 `skipped`，闸不报错而放行——这解决了 paths 过滤下 required check 卡 Pending 的经典问题（呼应 3.5、3.7 的占位策略）。
+- 流程分三段，对应"先算改了啥、再只测改的、最后给个稳定的合并闸"。`changes` job 用 `dorny/paths-filter@v3` 把 PR 的变更文件按 `filters:` 声明的路径归类，它的 `changes` 输出是"命中了的过滤器名"的 JSON 数组（如 `["api","web"]`），再经 job 级 `outputs:` 暴露给下游（原理见 6.2 的 needs 数据通道、篇 9 的 outputs 导出）。paths-filter 在 PR 上按三点比较算变更集，与 `on.pull_request.paths` 同义（见 3.7）。
+- `test` job 用 `fromJSON(needs.changes.outputs.services)` 把那串 JSON 数组喂给 `matrix.service`——matrix 不支持写表达式生成组合，但能吃现成的 JSON 数组，这就是"动态矩阵"（原理见 6.3）。`if: needs.changes.outputs.services != '[]'` 让"什么都没改"时整段 test 跳过、不占机器；`cache-dependency-path` 把每个实例的缓存 key 绑到它那个服务的 lockfile，各服务缓存互不串味；`working-directory` 让命令在对应服务目录下执行。
+- `ci-required` 用 `if: always()` 恒定运行，是这套方案的关键：把**它**（而非会被跳过的 `test`）设为分支保护的 required check。test 全跳过时它的 result 是 `skipped`，闸只在 `failure`/`cancelled` 退非零、其余放行——于是"没改任何服务的 PR"也能合并，解开了 paths 过滤下 required check 永远卡 Pending 的死结（呼应 3.5、3.7 的占位策略）。
 
 **优秀实践与反模式**：
 
@@ -272,8 +272,9 @@ jobs:
 
 **逐块拆解**：
 
-- `concurrency.group` 用 `github.head_ref`（PR 来源分支名）分组，把同一个 PR 的多次提交归入一组（原理见 6.5）。加上 `github.workflow` 前缀，避免不同 workflow 因同名组互相取消。
-- `cancel-in-progress: true`：新提交进来就取消正在跑的旧 CI，只跑最新提交。这是 CI 场景的标准配法。
+- `concurrency.group` 是并发组的"键"：用 `github.head_ref`（PR 来源分支名）当键，把同一个 PR 的多次 push 归进一组（原理见 6.5）；前面拼 `github.workflow` 是为把不同 workflow 隔开，否则两个 workflow 算出同名组会互相取消。组名大小写不敏感。
+- `cancel-in-progress: true`：同组有新成员进来时，取消正在进行的旧 run、新的接替。对 PR CI 正合适——连推三次，前两次结果已过时、没必要跑完。设 `false`（默认）则相反：新的排队等旧的跑完。CI 用取消、部署用排队，靠这一个开关区分（部署见 C4）。
+- `concurrency` 放顶层表示"整个 run 进同一组"；只想锁某个 job（如部署）就把它写在 job 级。
 
 **优秀实践与反模式**：
 
@@ -323,9 +324,9 @@ jobs:
 
 **逐块拆解**：
 
-- `key` 由 `runner.os` 加 lockfile 哈希组成——同系统、依赖未变时精确命中。`runner.os` 必须进 key：`node_modules` 含平台相关的原生模块，跨系统复用会出错。
-- `restore-keys` 是前缀回退链：精确 key 未命中时，按前缀找最近一次同系统的缓存做"近似恢复"，再由 `npm ci` 补齐差异（原理见篇 12 的 restore-keys 链）。
-- `cache.outputs.cache-hit` 仅在**精确 key** 命中时为 `'true'`；前缀回退命中不算。据此决定是否跳过 `npm ci`。
+- `actions/cache@v4` 显式声明缓存三要素：`path`（缓存哪个目录，这里直接缓存 `node_modules`）、`key`（精确匹配键）、`restore-keys`（回退键）。`key` 由 `runner.os` 加 `package-lock.json` 哈希组成，同系统、依赖未变时精确命中、直接还原。`runner.os` 必须进 key——`node_modules` 含平台相关的原生模块，Linux 的拿到 Windows 上会崩，不同 OS 必须分开缓存。
+- `restore-keys` 是前缀回退链：精确 `key` 未命中时（多半是依赖刚升级、哈希变了），平台按前缀找"最近一次同系统的缓存"做近似恢复，捞回大部分没变的依赖，再由 `npm ci` 补齐差异，比从零下载快得多（原理见篇 12 的 restore-keys 链）。
+- `id: cache` 配 `steps.cache.outputs.cache-hit` 拿命中结果，它仅在**精确 key** 命中时为 `'true'`、前缀回退不算；据此用 `if: steps.cache.outputs.cache-hit != 'true'` 决定跳过还是执行 `npm ci`——精确命中就完全跳过安装。
 
 **优秀实践与反模式**：
 

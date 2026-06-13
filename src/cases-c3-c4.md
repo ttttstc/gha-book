@@ -1,6 +1,6 @@
 # C3–C4　制品发布与版本管理 / 多环境渐进部署
 
-每个案例的 YAML 都可直接复制，不省略任何必需行。占位符用尖括号 `<...>` 标出，在拆解里集中说明。每个案例固定六段：适用判断 → 完整配置 → 逐块拆解 → 优秀实践与反模式 → 常见坑 → 对应原理。
+每个案例的 YAML 都可直接复制，不省略任何必需行。占位符用尖括号 `<...>` 标出，在拆解里集中说明。每个案例固定六段：适用判断 → 完整配置 → 逐块拆解 → 优秀实践与反模式 → 常见坑 → 对应原理。本章案例的官方出处统一沉淀在第一部分对应节，由每案末尾的对应原理一行给入口，正文不逐句堆链接。
 
 ---
 
@@ -43,10 +43,10 @@ jobs:
 
 **逐块拆解**：
 
-- build 用 upload-artifact 把 `dist/` 存起来，deploy 用 download-artifact 取回（原理见篇 12 的 artifact）。
-- `needs: build` 既保证 deploy 在 build 之后，又是数据依赖的前提（原理见 6.2）。
-- 跨 job 传文件必须用 artifact，不能用 `GITHUB_ENV`/`GITHUB_OUTPUT`——那些只在 job 内、且只适合小值（见 9.4、篇 12）。
-- `retention-days` 显式设短保留期：默认 90 天，构建中间产物没必要留这么久。
+- `build` job 用 `actions/upload-artifact@v4` 把 `dist/` 打包存到 run 级存储：`name: dist` 是取件号、`path: dist/` 指定存哪个目录；`deploy` job 用 `download-artifact@v4` 按同一个 `name` 取回到 `path`（原理见篇 12 的 artifact）。
+- `needs: build` 一身二职：既保证 deploy 排在 build 成功之后，又是跨 job 取 artifact 的前提——两个 job 在不同机器上，没有依赖边就谈不上先后与传值（原理见 6.2）。
+- 跨 job 传**文件**必须走 artifact，不能用 `GITHUB_ENV`/`GITHUB_OUTPUT`——后两者只在 job 内有效、且是小值通道（适合版本号这类短字符串，不适合产物，见 9.4、篇 12）。
+- `retention-days: 7` 显式压短保留期：artifact 默认留 90 天，构建中间产物没必要占这么久存储。
 
 **优秀实践与反模式**：
 
@@ -87,9 +87,9 @@ jobs:
 
 **逐块拆解**：
 
-- `on.push.tags: ['v*']` 只在 tag 推送时触发——注意这会关闭分支 push 触发（原理见 3.6 的"只写一族即关闭另一族"）。
-- `permissions: contents: write`——创建 release 要写权限，这里显式提权（原理见 10.2 整组替换：只给需要的）。
-- gh-release action 用 GITHUB_TOKEN 自动创建 release，附上产物。
+- `on.push.tags: ['v*']` 让 workflow 只在推 `v` 开头的 tag 时触发。要注意：`push` 下写了 `tags` 就**关闭了分支 push 触发**——这是"只写一族即关闭另一族"的语义，日常往分支推不会再跑这个 workflow（原理见 3.6），所以发布与日常 CI 通常分两个文件。
+- `permissions: contents: write` 显式提权到可写——创建 release 要写 `contents`。整组替换下只列这一项、其余仍 none，把写权限的暴露面收到最小（原理见 10.2）。
+- `softprops/action-gh-release@v2` 用自动注入的 GITHUB_TOKEN 创建 release，`files:` 指定附带上传的产物。第三方 action 握有写权限，建议钉 SHA（见 C5-3）。
 
 **优秀实践与反模式**：
 
@@ -142,10 +142,10 @@ jobs:
 
 **逐块拆解**：
 
-- `permissions: packages: write` 提权到能推镜像，其余仍 none（整组替换，见 10.2）。
-- login-action 用自动的 GITHUB_TOKEN 登录 GHCR——一 job 一铸、用完失效，不需要额外配长期密钥（见 10.2）。
-- metadata-action 按分支名、tag、SHA 自动派生镜像标签与 OCI labels——把"标签命名规则"集中到一处，而不是每个 workflow 手写一套（避免标签策略散落各处）。
-- build-push-action 用上一步生成的 tags/labels 构建并推送。
+- `on` 同时订阅 push 到 main 与 `v*.*.*` tag，主干推进和正式版发布都触发构建。`permissions: packages: write` 提权到能推镜像到 GHCR，其余仍 none（整组替换，见 10.2）。
+- `docker/login-action@v3` 登录镜像仓库：`registry: ghcr.io`、`username: github.actor`、`password: secrets.GITHUB_TOKEN`——用自动注入的 GITHUB_TOKEN 即可，一 job 一铸、用完失效，不必配长期密钥（见 10.2）；推 Docker Hub 等第三方仓库才需另配用户名/令牌 secret。
+- `docker/metadata-action@v5` 按分支名、tag、SHA 自动派生镜像标签与 OCI labels，把"标签命名规则"集中到一处，省得每个 workflow 手写一套、还容易写出多分支互相覆盖的 `:latest`。
+- `docker/build-push-action@v6` 吃上一步 `steps.meta.outputs` 的 tags/labels，`push: true` 构建后直接推送。
 
 **优秀实践与反模式**：
 
@@ -193,9 +193,10 @@ jobs:
 
 **逐块拆解**：
 
-- `github.ref_name` 在 tag 推送时就是 tag 名（如 `v1.4.0`）——版本号的唯一来源是这个 tag，构建产物名直接取它。
-- `generate_release_notes: true` 让平台按"上一个 tag 到本 tag 之间合并的 PR"自动汇总发布说明，省去手写 changelog。
-- `prerelease` 用 `contains(github.ref_name, '-')` 判断：SemVer 的预发布版本带连字符（`v2.0.0-rc.1`），据此自动标为预发布，不污染"最新正式版"。
+- `on.push.tags: ['v*.*.*']` 用三段式过滤只认 SemVer tag（如 `v1.4.0`），把 `v1`、`nightly` 这类非语义化 tag 挡在正式发版流程外。
+- `github.ref_name` 在 tag 推送时就是 tag 名——版本号的唯一来源就是这个 tag，打包名 `app-${{ github.ref_name }}.tar.gz` 直接取它，不在代码里另存一份 version 常量（两处各存迟早不一致）。`node-version: ${{ vars.NODE_VERSION || '20' }}` 把构建用的 Node 版本外置到平台 vars，多仓共用时各自配。
+- `generate_release_notes: true` 让平台按"上一个 release tag 到本 tag 之间合并的 PR"自动汇总发布说明，省去手写 changelog（依赖 PR 合并历史，直推主干的提交不会进说明）。
+- `prerelease: ${{ contains(github.ref_name, '-') }}` 自动判定预发布——SemVer 预发布版带连字符（`v2.0.0-rc.1`），据此标为 prerelease、不污染"最新正式版"；`files:` 指定附带上传的产物。
 
 **优秀实践与反模式**：
 
@@ -248,9 +249,9 @@ jobs:
 
 **逐块拆解**：
 
-- 两个 job 串行：`needs: deploy-staging` 让 production 等 staging 成功（原理见 6.2）。
-- `environment: production` 关联到配了必需审批人的环境——production job 会停在 waiting 状态等批准（原理见 6.6、篇 1 状态机的 waiting）。审批规则在仓库 Settings 配，不在 YAML。
-- production 的 concurrency 用 `cancel-in-progress: false`——部署绝不能中途取消，新的排队等待（原理见 6.5）。
+- 两个 job 靠 `needs: deploy-staging` 串行：production 等 staging 成功才轮到，把"先验证环境、再上生产"固化进依赖边（原理见 6.2）。
+- `environment: staging`/`production` 各关联一个平台环境。production 那个配了必需审批人，于是 job 跑到这里先停在 **waiting** 状态等人点批准（原理见 6.6、篇 1 状态机的 waiting）。审批人、可部署分支、wait timer 这些保护规则都在仓库 Settings 的 Environments 里配、不写 YAML——开发者改不动审批规则，治理权在管理员手里。
+- production 的 `concurrency` 用 `cancel-in-progress: false`：部署链绝不能中途被取消，新的排队等当前这次跑完（原理见 6.5）。这与 CI 用 `true` 取消旧跑恰好相反——取消进行中的部署会留下半完成状态。
 
 **优秀实践与反模式**：
 
@@ -314,11 +315,10 @@ jobs:
 
 **逐块拆解**：
 
-- 三段链路：canary（小流量 + 健康检查）→ promote（全量）→ rollback（兜底）。`needs` 把它们串起来（原理见 6.2）。
-- `rollback` 用 `needs: [canary, promote]` + `if: failure()`：canary 失败时 promote 被跳过，但 `failure()` 因 canary 失败而为真，rollback 照跑；promote 失败时同理（原理见 6.2 的状态函数、8.3）。
-- 健康检查 step 不健康就非零退出、使 canary 失败，从而触发回滚——把"要不要全量"交给可观测的健康信号，而非人工判断。
-- `concurrency` 锁 `deploy-production` 且 `cancel-in-progress: false`：部署链整体串行，新提交排队，绝不中途打断（原理见 6.5）。
-- 区域等环境差异走 environment 级 `vars.DEPLOY_REGION`，同一套链路适配多区域。
+- 三段链路靠 `needs` 串起来：canary（小流量 + 健康检查）→ promote（全量）→ rollback（兜底）（原理见 6.2）。
+- `rollback` 用 `needs: [canary, promote]` + `if: failure()` 实现自动回滚：canary 失败时 promote 被跳过，但 `failure()` 因有上游失败而为真、rollback 照跑；promote 失败时同理（原理见 6.2 的状态函数、8.3）。这里必须用 `failure()` 而非 `always()`——后者会把成功的部署也回滚。
+- canary 的健康检查 step 不健康就非零退出、令 canary 失败，从而触发回滚——把"要不要全量"交给可观测的健康信号、而非人工拍板，是"渐进"的实质。
+- 顶层 `concurrency` 锁 `deploy-production` 且 `cancel-in-progress: false`：整条部署链串行、新提交排队、绝不中途打断（原理见 6.5）；区域等环境差异走 environment 级 `vars.DEPLOY_REGION`，同一套链路适配多区域。
 
 **优秀实践与反模式**：
 
