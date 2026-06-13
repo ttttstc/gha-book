@@ -1,5 +1,7 @@
 # C5–C8　安全配置 / 可重用治理 / 定时运维 / 监控排错
 
+<!-- 待扩容：C5/C6-1/C7/C8 仍为旧版结构，待按基准六段升级（C9/C10 已为基准）；按作者要求，本批不含 OIDC 多云、ARC Helm、SLSA/签名 -->
+
 ---
 
 ## C5　安全可信配置
@@ -227,6 +229,94 @@ jobs:
 
 **变体**：组织可设 required workflows，强制所有仓库跑某个可重用工作流；用 starter workflows 给新仓库提供模板。
 
+### C6-2　workflow_call 优秀实践与配置外置
+
+**适用判断**：组织里多个仓库的 CI/部署逻辑高度重复，改一处要同步改 N 处——把公共逻辑抽成可重用工作流集中维护，调用方只传差异参数。**不适用**：只有一两个仓库、或各仓库逻辑差异大到参数化比重复更复杂时——强行抽象会造出比重复更难维护的"可重用配置地狱"。
+
+**完整配置**：
+
+```yaml
+# 中心仓库 org/workflows：.github/workflows/deploy.yml（被调用方）
+name: Reusable Deploy
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: 目标环境名，对应调用方仓库的 GitHub Environment
+        type: string
+        required: true
+    outputs:
+      url:
+        description: 部署后的访问地址
+        value: ${{ jobs.deploy.outputs.url }}
+    secrets:
+      REGISTRY_TOKEN:
+        required: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}      # 审批等保护规则套在 callee 的 job 上
+    outputs:
+      url: ${{ steps.run.outputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: run
+        env:
+          REGION: ${{ vars.DEPLOY_REGION }}              # vars 解析为调用方仓库/组织的变量
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}  # 由调用方传入
+        run: |
+          # github.sha 是调用方的触发提交——被调用方里 github 上下文恒为 caller
+          ./deploy.sh "${{ inputs.environment }}" "${{ github.sha }}" "$REGION"
+          echo "url=https://${{ inputs.environment }}.example.com" >> "$GITHUB_OUTPUT"
+```
+
+```yaml
+# 业务仓库：.github/workflows/release.yml（调用方）
+name: Release
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  staging:
+    uses: org/workflows/.github/workflows/deploy.yml@v2   # 钉到大版本 tag
+    with:
+      environment: staging
+    secrets:
+      REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}       # 显式传，暴露面最小
+  production:
+    needs: staging
+    uses: org/workflows/.github/workflows/deploy.yml@v2
+    with:
+      environment: production
+    secrets: inherit                                       # 把本仓库全部 secrets 下探一层
+```
+
+**逐块拆解**：
+
+- 被调用方用 `on: workflow_call` 声明可被调用，`inputs` 带类型与默认值、`secrets` 显式声明、`outputs` 暴露结果（原理见篇 11）。调用方那个 `uses:` job 只负责传参，不能再写 `runs-on`/`steps`，所以 `environment` 审批必须声明在被调用方内部的 job 上（原理见 6.6）。
+- 部署脚本里直接用 `${{ github.sha }}`：被调用方里 `github` 上下文恒为调用方的，这个 SHA 是调用方的触发提交；要取被调用工作流自身来源得用 `github.workflow_ref` / `workflow_sha`（原理见 11.3、14.3）。
+- `vars.DEPLOY_REGION` 解析为调用方仓库（含其组织）的变量——同一份可重用工作流被不同仓库调用，自动取各自的 `vars`，这正是可重用性的来源（原理见 11.3）。改区域在调用方 Settings 改，不动这份 YAML。
+- secrets 两种传法：`staging` 显式逐个传（暴露面最小）；`production` 用 `secrets: inherit` 把调用方全部 secrets 一次性下探——但只下探一层，更深的嵌套调用仍要逐层传（原理见 11.3）。
+
+**优秀实践与反模式**：
+
+- 实践（消除重复）：把跨仓库重复的逻辑收敛到一份可重用工作流；把会变的非敏感配置外置到 `vars`、凭据外置到 `secrets`，让同一份 YAML 适配多仓库、多环境。
+- 实践（版本演进）：可重用工作流用 tag 版本化，调用方钉 `@v2`（或钉 SHA 更严）。破坏性改动发新大版本、给调用方迁移窗口，而不是直接改动现有版本。
+- 反模式（新的配置地狱）：可重用工作流堆几十个 `inputs` 加层层 `if` 去适配所有差异，自己变成最难维护的文件。当参数化复杂度超过重复本身的成本时，保留少量受控重复更清晰。
+- 反模式（`@main` 调用）：调用方写 `@main`，中心仓库一改、全员 CI 当即改变且无法追溯版本。
+- 反模式（敏感值进 vars）：`vars` 明文可见，凭据放进去等于泄露——凭据一律走 `secrets`。
+
+**常见坑**：
+
+- 被调用方里 `github` 上下文是调用方的、不是它自己——按它自己来源做判断会取错值，用 `workflow_ref` / `workflow_sha`（见 11.3、14.3）。
+- `secrets: inherit` 只下探一层：A 调 B、B 调 C 时，C 拿不到 A 的 secrets，B→C 要再显式传（见 11.3）。
+- 顶层 `env:` 不透传给被调用方：callee 要用的环境值通过 `inputs` 传、或取它自己的 `vars`（见 11.3）。
+- 调用可重用工作流的 job 不能同时写 `steps`/`runs-on`——想在调用前后加步骤，得拆成相邻的普通 job 用 `needs` 串联。
+
+**对应原理**：篇 11 与 11.3（workflow_call 的 inputs/secrets/env/vars 跨边界语义、inherit 一层）、14.3（callee 的 github 上下文与 workflow_ref/sha）、6.6（environment 承载分环境审批与配置）。
+
 ---
 
 ## C7　定时与运维
@@ -392,6 +482,123 @@ jobs:
 
 ---
 
+## C9　组织级强制护栏：required workflow 与 actions 策略
+
+**适用判断**：组织有几十上百个仓库，要从上到下强制统一的安全/合规底线——某些检查必须跑且必须过、第三方 action 不能随便引。**不适用**：单仓库或小团队（仓库级分支保护加本仓 workflow 已够，组织级护栏是过度工程）；组织治理能力受 plan 限制时（required workflow、组织 ruleset 的可用范围以官方计划说明为准）。
+
+**完整配置**：
+
+组织侧设置（在 Organization Settings 配置，非仓库 YAML）：
+
+1. Settings → Actions → General → Policies：把"允许运行的 actions 和可重用工作流"从"全部允许"收紧为"允许 GitHub 创建的 + 验证创建者的 + 指定允许列表"，允许列表按 `owner/*` 或 `owner/repo@ref` 模式精确放行。
+2. Settings → Repository rulesets → 新建 ruleset：target 选中要治理的仓库（按属性或名称模式批量选），加规则"Require workflows to pass before merging"，指定那份必跑的工作流（来源仓库 + 路径 + ref）。
+
+被强制执行的策略工作流（放在中心仓库），这里给一个把 C5-3 的钉 SHA 要求从"自觉"变"强制"的合规闸：
+
+```yaml
+# org/policies/.github/workflows/pin-check.yml
+name: Action Pinning Policy
+on:
+  workflow_call:        # 由各仓通过 required workflow 机制注入运行
+permissions:
+  contents: read
+jobs:
+  pin-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 检查 action 是否钉到 SHA（示意性检查，生产可换专用 lint）
+        run: |
+          if grep -rniE --include='*.yml' --include='*.yaml' \
+               'uses:.*@(v[0-9]|main|master|latest)' .github/workflows/; then
+            echo "::error::上述 action 未钉到完整 commit SHA，违反组织供应链策略（见 C5-3）"
+            exit 1
+          fi
+          echo "未发现以 tag/分支固定的 action 引用"
+```
+
+**逐块拆解**：
+
+- allowed actions 列表把"能用哪些 action"收口到组织白名单——未在列表的 action 直接被平台拒绝运行，从源头挡住引入不可信 action（呼应 C5-3 的供应链思路）。
+- required workflow 通过 ruleset 强制：被 target 的仓库，PR 必须跑这份工作流且通过才能合并；与 paths/分支过滤一样，未通过就停在 merge 闸口（原理见 3.5、3.7 的 required check 行为）。
+- 示例的 pin-check 用 `grep` 做示意性扫描，发现 `@v1`/`@main`/`@latest` 这类可变引用就用 `::error::` 报错并退非零，把"第三方 action 必须钉 SHA"做成可强制的闸（`::error::` 工作流命令见篇 9）。它会一并报出第一方 action 的 tag 引用，组织若允许第一方按 tag，可在脚本里加白名单。
+- `on: workflow_call` 让它能被组织的 required workflow 机制以可重用方式注入各仓库执行（见 C6-2）。
+
+**优秀实践与反模式**：
+
+- 实践（护栏上移）：把安全底线（钉 SHA、最小权限校验、密钥扫描）做成组织强制的 required workflow，而不是指望每个仓库自觉——治理的本质是默认安全，而非逐仓提醒。
+- 实践：allowed actions 列表配合钉 SHA，允许列表里直接写到 `owner/repo@<sha>`，既限来源又限版本。
+- 反模式：护栏只写进规范文档却不强制——没有 required workflow / ruleset 兜底的"约定"，规模一大必然有人漏。
+- 反模式：allowed actions 开"全部允许"还指望钉 SHA 自觉，等于没设供应链防线。
+
+**常见坑**：
+
+- required workflow 与组织 ruleset 的可用范围随 plan 不同（私有仓库的组织级强制多属付费方案能力），落地前先确认组织 plan（以官方计划说明为准）。
+- required workflow 与仓库已有的同名 check 要协调，否则 PR 上出现重复 check。
+- 强制的 pin-check 这类策略工作流自己也要钉 SHA、最小权限——它跑在被治理仓库的上下文里。
+
+**对应原理**：3.5、3.7（required check 在 merge 闸口的行为）、篇 9（`::error::` 工作流命令）、C5-2（最小权限）、C5-3（钉 SHA）、C6-2（workflow_call 作为强制注入手段）。
+
+---
+
+## C10　中心化与分级：可重用工作流演进与凭据治理
+
+**适用判断**：组织已用可重用工作流和分级 secret 收敛了重复（见 C6-1、C6-2），现在要解决两件治理难题——"中心工作流怎么升级不炸全员""几百个仓库的凭据怎么分级管"。**不适用**：尚未建起中心可重用工作流的组织（先做 C6-2）。
+
+**完整配置**：
+
+可重用工作流的版本演进（中心仓库 `org/workflows` 侧）——发布时把大版本浮动 tag 移到最新小版本，调用方钉 `@v2` 即自动获得兼容更新：
+
+```yaml
+# org/workflows/.github/workflows/move-major-tag.yml
+name: Move Major Tag
+on:
+  release:
+    types: [released]
+permissions:
+  contents: write
+jobs:
+  retag:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          tag='${{ github.event.release.tag_name }}'      # 如 v2.3.1
+          major="${tag%%.*}"                               # 截到第一个点：v2
+          git tag -f "$major" "$tag"
+          git push -f origin "$major"
+```
+
+组织侧凭据分级（在 Settings 配置，非 YAML）：
+
+- 组织级：Settings → Secrets and variables → Actions，新建时把 Repository access 限定为"选定仓库"而非"所有仓库"；放全组织通用的非敏感配置（`vars`）与通用凭据（`secrets`）。
+- 环境级：生产凭据挂在各仓库的 production environment 上，只有声明该 environment 的 job 能读（见 C4-1、6.6）。
+- 同名按就近覆盖：environment > repository > organization。
+
+**逐块拆解**：
+
+- 浮动大版本 tag 是官方 action 的通行做法：调用方钉 `@v2`，中心仓库每发一个 `v2.x.y` 正式 release 就把 `v2` 移过去——调用方自动拿兼容更新；破坏性改动则发 `v3`、`v2` 不动，给迁移窗口（呼应 C6-2 的版本钉法）。
+- `if: ${{ !github.event.release.prerelease }}` 让预发布不移动稳定大版本 tag。
+- 凭据分级把"谁能读什么"做成层级：组织级放通用、环境级放生产敏感、就近覆盖让具体环境能定制；同一套命名在所有仓库一致，新仓库接入零额外配置。
+
+**优秀实践与反模式**：
+
+- 实践（演进可控）：中心可重用工作流用"浮动大版本 + 不可变精确版本"双轨——`@v2` 给要自动更新的，`@<sha>` 给要锁死的（如安全敏感仓库）。破坏性改动只进新大版本。
+- 实践（最小暴露）：组织级 secret 用"选定仓库"访问而非全员可见；生产凭据一律下沉到 environment 级并配审批（见 C4-1）。
+- 反模式：中心工作流直接改 `v2` 的行为引入破坏性变更——所有钉 `@v2` 的仓库当天 CI 集体崩。破坏性改动必须发新大版本。
+- 反模式：把生产凭据放在组织级"所有仓库可见"——一个低权限仓库被攻破就能读到生产密钥。
+
+**常见坑**：
+
+- 移动 tag 用 `git push -f` 需要 `contents: write`；它改的是引用、不改历史，调用方下次运行才会拿到新指向。
+- `secrets: inherit` 只下探一层（见 C6-2、11.3），多层中心工作流嵌套时分级要逐层规划。
+- 组织级 variable 是明文：分级只解决"谁可见"，不改变 `vars` 不能放敏感值这一点。
+
+**对应原理**：C6-2 与篇 11（workflow_call 与版本钉法、inherit 一层）、C4-1 与 6.6（environment 凭据与审批）、篇 10（secret 分级、vars 明文性质）。
+
+---
+
 ## 案例库到此完成
 
-C1–C8 覆盖了从基础 CI 到供应链加固的主流工程场景。每个案例都能复制即用，并指回第一部分对应原理。遇到需要改造的地方，回到第一部分对应节号查机制，再动手改。
+C1–C10 覆盖了从基础 CI、发布部署到组织级治理的主流工程场景。每个案例都能复制即用，并指回第一部分对应原理。遇到需要改造的地方，回到第一部分对应节号查机制，再动手改。
