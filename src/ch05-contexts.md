@@ -226,6 +226,10 @@ jobs:
 
 从实现方看，本章的"求值时机"不是一个比喻——它对应两个物理上分离的求值器。把这两个求值器、它们各自能看见的上下文、以及之间的快照传递讲清楚，整套上下文系统的行为就有了实现层的解释。仍区分两类信息：**可观测行为**与**实现取舍**。
 
+![图 5-4](pic/ch05-contexts/fig-04.png)
+
+读图指引：两个求值器分处两侧——服务端编排期求值器管 runs-on、if、strategy、concurrency、environment、container；Runner 运行期求值器管 run、with、env、name、step 级 if。中间一道上下文可用性白名单（没列入即不可用），secrets 绝不进编排期、只随凭据包在 Runner 侧注入。
+
 **一、两个求值器、两个时机。** 编排期求值在服务端、运行期求值在 runner——这是可观测的：runs-on、job 级 if 在 runner 分配前就已决出结果（不满足的 job 直接 skipped、不占机器），而 run、step 级 if 要到 step 执行时才生效。实现上据此切成两个求值器：服务端求值器处理 runs-on、if、strategy、concurrency、environment、container；runner 求值器处理 run、with、env、name、step 级 if。一个字段归哪个求值器，由"它的值必须在何时确定"决定。
 
 **二、上下文可用性是一张白名单。** 哪个字段在哪个时机能访问哪些上下文，实现上应做成一张显式白名单、而非反向黑名单。可观测行为是 fail-closed：没列入的组合一律按不可用处理（求值得空或报错），新增字段默认关闭。这条与 secrets 的调度期禁用同源——宁可少给，不可默认放开一个没评估过安全影响的口子。

@@ -61,7 +61,7 @@ ChatOps 是通过聊天或评论触发运维操作的模式——例如在 PR �
 
 ![图 4-2](pic/ch04-special-triggers/fig-02.png)
 
-读图指引：和篇 3 那条五级判定链比，本章事件大多省去了 branches/paths 过滤——只走"事件类型 + types"两关，过了就在默认分支（或所选 ref）的上下文里创建 run。
+读图指引：和前面那条五级判定链比，本章事件大多省去了 branches/paths 过滤——只走"事件类型 + types"两关，过了就在默认分支（或所选 ref）的上下文里创建 run。
 
 ## 4.3 `on.schedule`：定时触发
 

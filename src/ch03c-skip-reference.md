@@ -159,18 +159,35 @@ pull_request 事件下：`GITHUB_REF = refs/pull/N/merge`，`GITHUB_SHA = 预合
 
 ## 3.13 事件触发后关键行为速查总表
 
-| 事件 | yaml 来源 | GITHUB_REF | GITHUB_SHA | 可用过滤器 | 默认 activity types | 关键备注 |
-|---|---|---|---|---|---|---|
-| push（分支） | 推送后树 | refs/heads/分支 | after SHA | branches / branches-ignore / paths / paths-ignore | — | 多 commit 一次评估 |
-| push（tag） | tag 树 | refs/tags/标签 | tag 指向 SHA | tags / tags-ignore（paths 不评估） | — | 发布主通道 |
-| pull_request | 预合并树 | refs/pull/N/merge | 预合并 SHA | branches（=base 名）/ paths | opened / synchronize / reopened | 冲突时不触发；fork 来源 token 只读、无 secrets |
-| pull_request_target | base 默认分支树 | base 默认分支 ref | base 默认分支 head SHA | 同 pull_request | 同 pull_request | **fork 来源仍有 token 读写权与 secrets**——高危通道，详见篇 10 |
-| schedule | 默认分支树 | 默认分支 ref | 默认分支 head SHA | — | — | UTC 或指定 timezone；最短 5 分钟；非默认分支 cron 无效 |
-| workflow_dispatch | 所选 ref 的树 | 所选 ref | 所选 ref head SHA | — | — | 前提：workflow 文件须已在默认分支才能被识别；触发时可另选 ref，运行该 ref 上的版本 |
-| repository_dispatch | 默认分支树 | 默认分支 ref | 默认分支 head SHA | — | 自定义 event_type | 外部 API 触发，统一在默认分支语境 |
-| workflow_run | 默认分支树 | 默认分支 ref | 默认分支 head SHA | branches（指**上游 workflow 运行所在分支**）—— 本表中唯一过滤对象不是本事件 ref 的过滤器 | requested / in_progress / completed | 按上游 workflow 的 name 匹配 |
-| issue_comment | 默认分支树 | 默认分支 ref | 默认分支 head SHA | — | created / edited / deleted | 既覆盖 issue 评论也覆盖 PR 会话评论；用 `github.event.issue.pull_request` 是否存在区分 |
-| release | tag 树 | refs/tags/标签 | tag 指向 SHA | — | published 等 | 与 tag push 二选一作为发布入口 |
+来源与 REF / SHA：
+
+| 事件 | yaml 来源 | GITHUB_REF | GITHUB_SHA |
+|---|---|---|---|
+| push（分支） | 推送后树 | refs/heads/分支 | after SHA |
+| push（tag） | tag 树 | refs/tags/标签 | tag 指向 SHA |
+| pull_request | 预合并树 | refs/pull/N/merge | 预合并 SHA |
+| pull_request_target | base 默认分支树 | base 默认分支 ref | base 默认分支 head SHA |
+| schedule | 默认分支树 | 默认分支 ref | 默认分支 head SHA |
+| workflow_dispatch | 所选 ref 的树 | 所选 ref | 所选 ref head SHA |
+| repository_dispatch | 默认分支树 | 默认分支 ref | 默认分支 head SHA |
+| workflow_run | 默认分支树 | 默认分支 ref | 默认分支 head SHA |
+| issue_comment | 默认分支树 | 默认分支 ref | 默认分支 head SHA |
+| release | tag 树 | refs/tags/标签 | tag 指向 SHA |
+
+可用过滤器与默认 activity types：
+
+| 事件 | 可用过滤器 | 默认 activity types | 关键备注 |
+|---|---|---|---|
+| push（分支） | branches / branches-ignore / paths / paths-ignore | — | 多 commit 一次评估 |
+| push（tag） | tags / tags-ignore（paths 不评估） | — | 发布主通道 |
+| pull_request | branches（=base 名）/ paths | opened / synchronize / reopened | 冲突时不触发；fork 来源 token 只读、无 secrets |
+| pull_request_target | 同 pull_request | 同 pull_request | **fork 来源仍有 token 读写权与 secrets**——高危通道 |
+| schedule | — | — | UTC 或指定 timezone；最短 5 分钟；非默认分支 cron 无效 |
+| workflow_dispatch | — | — | 前提：workflow 文件须已在默认分支才能被识别；触发时可另选 ref，运行该 ref 上的版本 |
+| repository_dispatch | — | 自定义 event_type | 外部 API 触发，统一在默认分支语境 |
+| workflow_run | branches（指**上游 workflow 运行所在分支**）——唯一过滤对象不是本事件 ref 的过滤器 | requested / in_progress / completed | 按上游 workflow 的 name 匹配 |
+| issue_comment | — | created / edited / deleted | 既覆盖 issue 评论也覆盖 PR 会话评论；用 `github.event.issue.pull_request` 是否存在区分 |
+| release | — | published 等 | 与 tag push 二选一作为发布入口 |
 
 ## 3.14 后台实现链路：pull_request 与 pull_request_target 的双路径
 
@@ -195,13 +212,7 @@ pull_request 事件下：`GITHUB_REF = refs/pull/N/merge`，`GITHUB_SHA = 预合
 | A. pull_request | 预合并提交（`refs/pull/N/merge`） | `on: pull_request` | 受限：fork 来源无 secrets、token 只读、checkout 预合并提交 |
 | B. pull_request_target | **默认分支 HEAD** | `on: pull_request_target` | 特权：全 secrets、token 读写、checkout 默认分支 |
 
-```mermaid
-flowchart TB
-    EV[PR 事件到达] --> SPLIT[并行分发]
-    SPLIT --> A["路径 A: pull_request<br/>读 merge commit 上的 yaml<br/>受限上下文"]
-    SPLIT --> B["路径 B: pull_request_target<br/>读默认分支上的 yaml<br/>特权上下文"]
-    A -.各自独立判定 互不阻塞.- B
-```
+![图 3-6](pic/ch03c-skip-reference/fig-02.png)
 
 读图指引：两条路径**完全物理隔离**——来源 commit 不同、权限上下文不同、信任边界不同。物理隔离是整套安全模型的支点：fork 即便在 PR 里塞进 `on: pull_request_target` 声明，路径 B 也看不到——因为路径 B 只扫默认分支，merge commit 与 PR head 的改动在路径 B 的视野之外。
 
@@ -209,22 +220,7 @@ flowchart TB
 
 pull_request_target 路径的完整处理可拆为六步：
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant EV as PR 事件
-    participant GH as 平台服务端
-    participant GIT as Git 存储
-    participant RN as Runner
-    EV->>GH: STEP 0 安全闸（base 是真实分支引用、action 在白名单）
-    GH->>GH: STEP 1 解析默认分支 → source_sha
-    GH->>GIT: STEP 2 从 source_sha 读 .github/workflows/
-    GIT-->>GH: 仅读默认分支这一处，不碰 merge commit / fork
-    GH->>GH: STEP 3 解析 + 触发器匹配（types / branches / paths）
-    GH->>GH: STEP 4 组装特权上下文（全 secrets、读写 token）
-    GH->>GH: STEP 5 环境保护规则按默认分支 ref 评估
-    GH-->>RN: 派发 job
-```
+![图 3-7](pic/ch03c-skip-reference/fig-03.png)
 
 读图指引：抓两个关键点——①整个流程**只在 STEP 2 读一次 YAML**，且只读默认分支；②STEP 4 注入 secrets 之前，**先校验来源 commit 确实是默认分支**（防御性断言）。这两个动作是核心不变量的落实。
 

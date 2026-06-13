@@ -85,19 +85,35 @@ SHA 是 commit 的指纹，ref 是指向 commit 的"名字"。PR 场景同样有
 
 把前三节汇成一张总表（与 3.12、3.13 互补——那两张侧重 yaml 来源与综合行为，这张专列 SHA / ref 家族）：
 
-| 事件 | `github.sha` | `github.ref` | `head.sha` | `base.sha` | `head_ref` | `workflow_sha` |
-|---|---|---|---|---|---|---|
-| push 分支 | 推送后 commit | refs/heads/分支 | — | — | — | = github.sha |
-| push tag / release | tag 指向 commit | refs/tags/标签 | — | — | — | = github.sha |
-| pull_request | **预合并提交** | refs/pull/N/merge | PR head 最新 | PR base 最新 | 来源分支名 | = github.sha |
-| pull_request_target | base 默认分支 head | 默认分支 ref | PR head 最新 | PR base 最新 | 来源分支名 | = github.sha |
-| schedule | 默认分支 head | 默认分支 ref | — | — | — | = github.sha |
-| workflow_dispatch | 所选 ref head | 所选 ref | — | — | — | = github.sha |
-| workflow_run | 默认分支 head | 默认分支 ref | —* | — | — | = github.sha |
-| 评论类 | 默认分支 head | 默认分支 ref | —** | — | — | = github.sha |
-| 可重用工作流（callee 内） | caller 的值 | caller 的值 | 随 caller | 随 caller | 随 caller | **callee 文件自身 commit** |
+SHA 族（github.sha / head.sha / base.sha / workflow_sha）：
+
+| 事件 | `github.sha` | `head.sha` | `base.sha` | `workflow_sha` |
+|---|---|---|---|---|
+| push 分支 | 推送后 commit | — | — | = github.sha |
+| push tag / release | tag 指向 commit | — | — | = github.sha |
+| pull_request | **预合并提交** | PR head 最新 | PR base 最新 | = github.sha |
+| pull_request_target | base 默认分支 head | PR head 最新 | PR base 最新 | = github.sha |
+| schedule | 默认分支 head | — | — | = github.sha |
+| workflow_dispatch | 所选 ref head | — | — | = github.sha |
+| workflow_run | 默认分支 head | —* | — | = github.sha |
+| 评论类 | 默认分支 head | —** | — | = github.sha |
+| 可重用工作流（callee 内） | caller 的值 | 随 caller | 随 caller | **callee 文件自身 commit** |
 
 \* workflow_run 的上游代码 SHA 在 `github.event.workflow_run.head_sha`。\*\* 评论类 payload 下发 PR 的 head/base SHA，可显式取用。
+
+ref 族（github.ref / head_ref）：
+
+| 事件 | `github.ref` | `head_ref` |
+|---|---|---|
+| push 分支 | refs/heads/分支 | — |
+| push tag / release | refs/tags/标签 | — |
+| pull_request | refs/pull/N/merge | 来源分支名 |
+| pull_request_target | 默认分支 ref | 来源分支名 |
+| schedule | 默认分支 ref | — |
+| workflow_dispatch | 所选 ref | — |
+| workflow_run | 默认分支 ref | — |
+| 评论类 | 默认分支 ref | — |
+| 可重用工作流（callee 内） | caller 的值 | 随 caller |
 
 ## 14.5 其他易混淆概念速查
 

@@ -47,7 +47,7 @@ action 是可复用的执行单元，有三种实现：JavaScript action（Node 
 
 ![图 8-1](pic/ch08-step-execution/fig-01.png)
 
-读图指引：一个 step 跑完先看退出码，0 就成功；非 0 才看 continue-on-error——没设就让 job 失败、后续 step 默认跳过，设了就把结果改写成 success 接着走。这条"退出码 → continue-on-error"的主干，8.3 会细化成完整的真值表和决策树。
+读图指引：一个 step 跑完先看退出码，0 就成功；非 0 才看 continue-on-error——没设就让 job 失败、后续 step 默认跳过，设了就把结果改写成 success 接着走。这条"退出码 → continue-on-error"的主干，后面会细化成完整的真值表和决策树。
 
 ### 8.1.6 step 的四类执行路径
 
@@ -55,7 +55,7 @@ step 按"是 run 还是 uses 哪种 action"走四条不同的执行路径，但�
 
 ![图 8-2](pic/ch08-step-execution/fig-02.png)
 
-读图指引：抓两点——①四条路径的差别只在"由谁执行、看谁的退出码"（shell 进程、Node、容器、子 step 串联），run 与 JS/Docker action 最终都归结为一个退出码；②无论走哪条路径，结果都汇入同一套失败语义（8.3 的 continue-on-error 与 if）。三种 action 类型的加载细节见 8.6。
+读图指引：抓两点——①四条路径的差别只在"由谁执行、看谁的退出码"（shell 进程、Node、容器、子 step 串联），run 与 JS/Docker action 最终都归结为一个退出码；②无论走哪条路径，结果都汇入同一套失败语义（continue-on-error 与 if）。
 
 ## 8.2 step 的执行：顺序、shell、退出码
 
