@@ -1,6 +1,6 @@
-# 篇 3（下）　跳过机制、概念辨析与行为速查
+# 篇 3（下）　跳过机制、行为速查与触发实现链路
 
-> 本章收束篇 3。上章讲订阅层（`on`、`types`），中章讲过滤层（`branches`、`paths`、`tags`、`schedule`）；本章讲提交者主动跳过（`[skip ci]` 族）、几组易混淆概念的辨析，以及把全篇 3 浓缩成可直查的速查表。篇末的要点收束、高频疑问、范围外说明覆盖整个篇 3。
+> 本章收束篇 3。上章讲订阅层（`on`、`types`），中章讲过滤层（`branches`、`paths`、`tags`、`schedule`）；本章讲提交者主动跳过（`[skip ci]` 族）、几组易混淆概念的辨析、把全篇 3 浓缩成可直查的速查表，最后以 3.14 切换到平台实现方视角，给出 pull_request 与 pull_request_target 双路径的后台实现链路。篇末的要点收束、高频疑问、范围外说明覆盖整个篇 3。
 
 **本章核心问题**：**提交者如何对单次提交主动声明"这次不跑 CI"？处于某个具体事件时，又能消费哪些上下文字段、平台读哪份 yaml？**
 
@@ -38,7 +38,7 @@ push 的**头部提交（HEAD commit）**信息中含以下任一标记，触发
 
 **跳过判定在过滤器之前**（参见 3.2 决策树步骤三在步骤四之前）。即使 push 满足 branches 与 paths 全部条件，只要头部提交带 skip 标记，workflow 也不触发。
 
-**与 required check 的交互**。这是 skip 标记与过滤器跳过的本质区别：过滤器跳过留 Pending check 阻塞合并；skip 标记的提交，平台对其与 required check 的合并阻塞做了专门处理（详见官方 Skip workflow runs 与 Troubleshooting required status checks 文档）。换言之，skip 是"作者明确弃权"，平台尊重这一表态；过滤跳过则是配置层面的"我们决定这次不需要 CI"，平台不替这种间接弃权背书。
+**与 required check 的交互**。官方文档对此有明确说明：无论 workflow 是因 paths/branches 过滤被跳过，还是因提交信息携带 skip 标记被跳过，对应的 check 都停留在 **Pending** 状态——把这些 check 设为 required 的 PR 会被阻塞合并（来源：[Skip workflow runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs) 页面的 Note）。skip 标记并不享有 required check 的豁免。因此在启用了 required check 的分支上，`[skip ci]` 只适合不打算走 PR 合并、或该 check 未设 required 的提交；指望它绕过合并门禁是行不通的。
 
 ### 三、设计原因
 
@@ -82,8 +82,8 @@ pull_request 事件下：`GITHUB_REF = refs/pull/N/merge`，`GITHUB_SHA = 预合
 | 维度 | 过滤跳过 | skip 标记跳过 |
 |---|---|---|
 | 触发条件 | branches / paths / tags 模式不命中 | 提交信息含五种标记之一 |
-| 决策方 | workflow 配置 | 提交者本人 |
-| check 状态 | Pending | 平台对 required check 有专门豁免处理 |
+| 决策方 | workflow 配置（持续规则） | 提交者本人（单次提交） |
+| check 状态 | Pending，required 时阻塞合并 | 同样 Pending，required 时同样阻塞合并 |
 | 排查方式 | 看 workflow yaml 的 on 区域 | 看头部提交信息 |
 
 ## 3.11 各事件触发后可消费的 github 上下文字段

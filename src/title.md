@@ -1,6 +1,6 @@
 <div align="center">
 
-# GitHub Actions 是如何运转的
+# GitHub Actions 运行机制蓝皮书
 
 ### —— 编排、执行与信任 ——
 

@@ -111,7 +111,7 @@ SHA 是 commit 的指纹，ref 是指向 commit 的"名字"。PR 场景同样有
 | `pull_request` vs `pull_request_target` | 前者读预合并树、fork 来源只读无密；后者读默认分支、fork 来源仍读写有密（高危） | 3.10.2、10.4 |
 | `cache` vs `artifact` | 丢了 job 还能跑用 cache，丢了就出错用 artifact | 12.4 |
 | 可重用工作流 vs composite action | job 级封装、独立运行环境 vs step 级封装、共享调用方环境 | 11.4 |
-| 过滤跳过 vs `[skip ci]` 跳过 | 前者留 Pending check 阻塞合并，后者平台对 required check 有专门豁免 | 3.10.3 |
+| 过滤跳过 vs `[skip ci]` 跳过 | 两者都留 Pending check、required 时都阻塞合并；区别在决策方——前者是配置的持续规则，后者是提交者对单次提交的弃权 | 3.10.3 |
 
 ## 本章要点收束
 

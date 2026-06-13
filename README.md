@@ -1,4 +1,4 @@
-# GitHub Actions 是如何运转的：编排、执行与信任
+# GitHub Actions 运行机制蓝皮书：编排、执行与信任
 
 > 一本讲透 GitHub Actions 实现逻辑的中文技术书。
 

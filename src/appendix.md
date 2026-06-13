@@ -6,7 +6,7 @@ GitHub Actions 持续演进，行为会随时间变化。本附录按时间倒�
 
 | 时间 | 变更 | 影响篇节 | 说明 |
 |---|---|---|---|
-| 2025-11 | pull_request_target 与环境分支保护规则的默认分支语义调整 | 篇 2、篇 3、篇 10 | 定义来源进一步明确为默认分支语义 |
+| 2025-12 | pull_request_target 的 workflow 定义来源与默认 checkout 锁定为仓库默认分支（2025-12-08 生效），环境分支保护规则随执行 ref 评估 | 篇 2、篇 3、篇 10 | 此前定义来源取 PR 的 base 分支；收紧后不论 base 指向哪个分支，一律以默认分支为信任锚 |
 | 2022 年 | set-output / save-state 命令弃用，迁移到 GITHUB_OUTPUT 文件 | 篇 9 | 与 2020 年 set-env 迁移同源的安全治理后续 |
 | 2021-04 | 引入 permissions key，可按最小权限控制 GITHUB_TOKEN | 篇 5、篇 10 | 未列出的权限设为 none（整组替换） |
 | 2020-10 | set-env / add-path 命令弃用（CVE-2020-15228），迁移到 GITHUB_ENV / GITHUB_PATH 文件 | 篇 9 | 修复 stdout 注入漏洞；老命令需 ACTIONS_ALLOW_UNSECURE_COMMANDS 才启用 |
@@ -134,7 +134,7 @@ GitHub Actions 服务端闭源，但有多个开源项目实现了兼容行为�
 
 **refs/pull/N/head vs refs/pull/N/merge**：见 3.10.1。head 是提议方代码本身，merge 是合并后的样子（PR 事件默认基于 merge）。
 
-**过滤跳过 vs skip 标记跳过**：见 3.10.3。前者留 Pending check 阻塞合并，后者平台对 required check 有专门豁免。
+**过滤跳过 vs skip 标记跳过**：见 3.10.3。两者的 check 都留在 Pending、required 时都阻塞合并；区别在决策方——前者是 workflow 配置的持续规则，后者是提交者对单次提交的主动弃权。
 
 **status vs conclusion**：见 1.3.2。status 是进行到哪步（queued/in_progress/completed），conclusion 是结束的结局（success/failure/...）。
 

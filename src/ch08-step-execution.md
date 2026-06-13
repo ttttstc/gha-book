@@ -82,7 +82,7 @@ steps:
 
 `run` step 的成败看 shell 进程退出码：0 成功，非 0 失败。一个 step 失败后，**默认中止整个 job 的后续 step**——它们不会跑，job 结论为 failure。
 
-bash 的一个细节：GitHub 默认给 `run` 的 bash 加了 `set -e`（遇错即停）和管道失败检测等选项，所以脚本里任意一条命令失败，整个 step 就失败——不需要自己在脚本末尾检查。
+bash 的一个细节要分两种情况：不写 `shell:` 时，Linux/macOS 的默认调用是 `bash -e {0}`——自带遇错即停，脚本里任意一条命令失败整个 step 就失败；显式写 `shell: bash` 时，调用变为 `bash --noprofile --norc -eo pipefail {0}`——在遇错即停之外**额外开启 pipefail**（管道中任一环节失败即整体失败）。换言之，管道失败检测只在显式声明 `shell: bash` 时才有，依赖它的脚本要把 shell 写出来。来源：[Workflow syntax § defaults.run.shell](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#defaultsrunshell)。
 
 ### 三、设计原因
 
@@ -213,7 +213,7 @@ jobs:
 - **重跑使用原始事件的 `GITHUB_SHA` 和 `GITHUB_REF`**——分支后来推进了也没用，重跑的还是当时那个 commit。
 - **重跑使用最初触发者的权限**，不是点重跑那个人的权限。
 - **重跑有时限**：初次运行后 30 天内可重跑；日志过保留期后不能再重跑。
-- **一个 run 最多重跑 50 次**（含全量重跑和子集重跑）。
+- **重跑次数有平台上限**（具体次数以官方 Re-running workflows 文档当期值为准）。
 - 重跑时之前通过的部署保护规则（environment 审批）自动视为通过，不用再批一次。
 
 ### 三、设计原因

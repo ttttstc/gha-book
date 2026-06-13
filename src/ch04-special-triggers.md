@@ -79,7 +79,7 @@ ChatOps 是通过聊天或评论触发运维操作的模式——例如在 PR �
 
 **非准时保证**。官方说明：高负载时段（含整点）schedule 触发可能延迟乃至偶发丢失，对时效敏感的任务不应依赖 cron 精确性。规避方法：避开整点；任务设计成幂等（错过即可补跑而不出错）；关键任务自带 watchdog 监控"上次成功跑过多久"。具体延迟数值官方未公开 SLA。
 
-**60 天不活跃自动停用**。公开仓库连续 60 天无活动（无 commit、PR、issue 等）后，所有定时 workflow 被自动停用，UI 上显示"This scheduled workflow is disabled because there hasn't been activity in this repository for at least 60 days"。该 workflow 最后修改者会在停用前约 23 天收到邮件通知。来源：[Disabling and enabling a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)。
+**60 天不活跃自动停用**。公开仓库连续 60 天无活动（无 commit、PR、issue 等）后，所有定时 workflow 被自动停用，UI 上显示"This scheduled workflow is disabled because there hasn't been activity in this repository for at least 60 days"。停用前 GitHub 会向相关用户发送通知邮件（具体提前量以收到的通知为准，官方文档未承诺固定天数）。来源：[Disabling and enabling a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)。
 
 应对方式：
 
