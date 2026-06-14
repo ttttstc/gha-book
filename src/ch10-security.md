@@ -1,4 +1,4 @@
-# 篇 10　安全与信任模型
+# 篇　10　安全与信任模型
 
 **本章核心问题**：**同样是 Pull Request，为什么自己人开的 PR 能拿到 secrets 和写权限，外部 fork 开的就只有只读、什么 secret 都拿不到？**
 
@@ -66,12 +66,12 @@ permissions:
 
 ### 二、运行机制
 
-GITHUB_TOKEN 在每个 job 启动时由平台铸造，job 结束失效。它对一组 API 端点有写权限——但有一个绝对例外：**来自 fork 的 PR，token 永远只读**，无论 permissions 怎么写都改不了这一点。
+GITHUB_TOKEN 在每个 job 启动时由平台铸造，job 结束失效。它对一组 API 端点有写权限——但有一个关键例外：**来自 fork 的 PR 经 `pull_request` 事件触发时，token 强制只读**，无论 permissions 怎么写都改不了。（唯一让 fork PR 拿到写 token 的途径是 `pull_request_target`，这正是它高危的根源，见 10.4。）
 
 `permissions` 的两个关键行为：
 
 - **整组替换，不是逐键合并**：一旦声明 permissions，未列出的权限全部变成 `none`。写一项 `contents: read`，其余权限（issues、pull-requests 等）一律归零。这点篇 5 的 5.7 已详述，是最小权限的强制手段。
-- **fork PR 强制只读**：公开 fork 的 PR，token 始终只读，permissions 写了 write 也无效。这是平台级硬规则。
+- **fork PR 经 `pull_request` 触发时强制只读**：公开 fork 的 PR 走 `pull_request` 事件时 token 始终只读，permissions 写 write 也无效。例外是 `pull_request_target`——它给 fork PR 写 token 与 secrets（10.4 详述其风险）。
 
 ![图 10-2](pic/ch10-security/fig-02.png)
 
