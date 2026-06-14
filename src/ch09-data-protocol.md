@@ -1,4 +1,4 @@
-# 篇 9　数据传递、Workflow Commands 与环境协议
+# 篇　9　数据传递、Workflow Commands 与环境协议
 
 **本章核心问题**：**写进 `GITHUB_ENV` 的变量，为什么当前 step 读不到，要到下一个 step 才生效？**
 
@@ -33,16 +33,7 @@ workflow 命令是 step 通过标准输出（stdout）打印特定格式的字�
 
 ### 9.1.4 概念关系图
 
-```mermaid
-flowchart TB
-    subgraph STEP1["step 1 执行中"]
-        W1["写 $GITHUB_ENV<br/>写 $GITHUB_OUTPUT<br/>写 $GITHUB_PATH"]
-        C1["打印 ::error:: 等命令到 stdout"]
-    end
-    W1 -->|step 结束后| RUNNER[runner 读取这些文件]
-    RUNNER -->|下一 step 启动时注入| STEP2["step 2<br/>读到新 env / PATH"]
-    C1 -->|实时解析| LOG[日志标注 / 分组 / 打码]
-```
+![图 9-1](pic/ch09-data-protocol/fig-01.png)
 
 读图指引：step 之间传数据有两条道——往 `GITHUB_ENV`/`OUTPUT`/`PATH` 这些文件里写（runner 在下一个 step 启动时读出来注入），以及往 stdout 打 `::error::` 这类命令（runner 实时解析）。前者是本章主角、也是后面那段"安全往事"的主角；后者只做日志标注。
 
@@ -74,18 +65,7 @@ steps:
 
 ### 二、运行机制：为什么当前 step 读不到
 
-```mermaid
-sequenceDiagram
-    participant S1 as step 1 进程
-    participant RN as runner
-    participant S2 as step 2 进程
-    S1->>S1: echo "X=1" >> $GITHUB_ENV（写文件）
-    Note over S1: 此刻 step 1 自己的环境里没有 X<br/>它的进程环境是启动时复制的快照
-    S1->>RN: step 1 结束
-    RN->>RN: 读取 $GITHUB_ENV 文件，解析出 X=1
-    RN->>S2: 启动 step 2 进程，把 X=1 注入它的环境
-    S2->>S2: 读到 $X = 1
-```
+![图 9-2](pic/ch09-data-protocol/fig-02.png)
 
 核心事实：写进 `GITHUB_ENV` 的变量，**当前 step 自己读不到，下一个 step 才能读到**。原因是进程环境在 step 进程启动时就复制固化了——step 1 往文件里写，改不了自己这个已经在跑的进程的环境。runner 要等 step 1 结束、读完文件，才能在启动 step 2 时把新变量注入进去。
 
@@ -163,12 +143,7 @@ jobs:
 
 ### 二、运行机制
 
-```mermaid
-flowchart LR
-    SA["step 写 $GITHUB_OUTPUT<br/>version=1.2.3"] -->|同 job| SB["后续 step 读<br/>steps.id.outputs.version"]
-    SA -->|job 级 outputs: 导出| JO[job 的 outputs]
-    JO -->|经 needs| DJ["下游 job 读<br/>needs.build.outputs.version"]
-```
+![图 9-3](pic/ch09-data-protocol/fig-03.png)
 
 两个层级：
 
@@ -244,17 +219,7 @@ runner 会**解析每个 step 打印到 stdout 的每一行**，找以 `::` 开�
 
 修复方式就是本章前几节讲的文件协议：把"设置环境变量""加 PATH"从 stdout 命令改成往 `GITHUB_ENV`、`GITHUB_PATH` 文件写。往文件写是一个**显式动作**，日志里回显不可信内容不再能触发它——传数据和打日志这两条通道被彻底分开。
 
-```mermaid
-flowchart TB
-    subgraph OLD["旧设计（已废弃，有 CVE-2020-15228）"]
-        A["step 打印 ::set-env::X::1 到 stdout"] -->|runner 解析每行 stdout| B[设置环境变量]
-        EVIL["回显不可信内容<br/>（PR 标题里藏 ::set-env::）"] -->|也被解析| B
-    end
-    subgraph NEW["新设计（文件协议）"]
-        C["step 写 $GITHUB_ENV 文件"] -->|runner 读文件| D[设置环境变量]
-        SAFE["回显不可信内容"] -.无法触发.-> D
-    end
-```
+![图 9-4](pic/ch09-data-protocol/fig-04.png)
 
 废弃的 `::set-env::`、`::add-path::` 默认被 runner 拒绝，只有设了环境变量 `ACTIONS_ALLOW_UNSECURE_COMMANDS=true` 才放行——这个开关存在只为兼容老 action，不应在新配置里用。
 

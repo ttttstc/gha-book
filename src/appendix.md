@@ -6,18 +6,16 @@ GitHub Actions 持续演进，行为会随时间变化。本附录按时间倒�
 
 | 时间 | 变更 | 影响篇节 | 说明 |
 |---|---|---|---|
-| 2025-11 | pull_request_target 与环境分支保护规则的默认分支语义调整 | 篇 2、篇 3、篇 10 | 定义来源进一步明确为默认分支语义 |
+| 2025-12-08 | pull_request_target 的 workflow 定义来源与默认 checkout 锁定为仓库默认分支，环境分支保护规则随执行 ref 评估 | 篇 2、篇 3、篇 10 | 此前定义来源取 PR 的 base 分支；收紧后不论 base 指向哪个分支，一律以默认分支为信任锚 |
 | 2022 年 | set-output / save-state 命令弃用，迁移到 GITHUB_OUTPUT 文件 | 篇 9 | 与 2020 年 set-env 迁移同源的安全治理后续 |
 | 2021-04 | 引入 permissions key，可按最小权限控制 GITHUB_TOKEN | 篇 5、篇 10 | 未列出的权限设为 none（整组替换） |
 | 2020-10 | set-env / add-path 命令弃用（CVE-2020-15228），迁移到 GITHUB_ENV / GITHUB_PATH 文件 | 篇 9 | 修复 stdout 注入漏洞；老命令需 ACTIONS_ALLOW_UNSECURE_COMMANDS 才启用 |
 
 维护建议：每个 runner minor 版本发布、每条官方 changelog 涉及行为变化时，在此追加一行，并标注受影响的篇节。
 
-## 附录 B（已废止，编号保留不复用）
 
-早期版本的附录 B 收录行为实测记录——最小 workflow、运行链接、runner 版本，供正文逐条行为结论追溯佐证。后续重构改变了佐证方式：正文每条行为结论直接以官方文档链接锚定，实测记录不再单列。附录 B 编号保留、不再复用，目录因此从附录 A 直接跳至附录 C。
 
-## 附录 C　开源兼容实现行为对照
+## 附录 B　开源兼容实现行为对照
 
 GitHub Actions 服务端闭源，但有多个开源项目实现了兼容行为。研究这些实现有助于理解平台行为，但要注意它们与官方行为存在差异，不能直接外推。
 
@@ -44,8 +42,8 @@ GitHub Actions 服务端闭源，但有多个开源项目实现了兼容行为�
 | 预合并提交 | merge ref / merge commit | head 合入 base 的临时合并提交，PR 事件基于此运行 | 3.1.4 |
 | 活动类型 | activity type | 同一事件下的动作细分（opened/labeled 等） | 3.1.6 |
 | 上下文 | context | 表达式可访问的结构化只读数据对象 | 5.1.2 |
-| 编排期 | — | 服务端创建 run、定机器和权限的阶段 | 5.1.3 |
-| 运行期 | — | job 在 runner 上执行 step 的阶段 | 5.1.3 |
+| 编排期 | orchestration phase | 服务端创建 run、定机器和权限的阶段 | 5.1.3 |
+| 运行期 | runtime phase | job 在 runner 上执行 step 的阶段 | 5.1.3 |
 | 有向无环图 | DAG | job 依赖关系构成的图，按拓扑顺序推进 | 6.1.1 |
 | 矩阵 | matrix | 一份 job 定义展开成多个参数组合实例 | 6.1.2 |
 | 并发组 | concurrency group | 同名同时刻只允许一个成员运行的互斥令牌 | 6.1.3 |
@@ -134,7 +132,7 @@ GitHub Actions 服务端闭源，但有多个开源项目实现了兼容行为�
 
 **refs/pull/N/head vs refs/pull/N/merge**：见 3.10.1。head 是提议方代码本身，merge 是合并后的样子（PR 事件默认基于 merge）。
 
-**过滤跳过 vs skip 标记跳过**：见 3.10.3。前者留 Pending check 阻塞合并，后者平台对 required check 有专门豁免。
+**过滤跳过 vs skip 标记跳过**：见 3.10.3。两者的 check 都留在 Pending、required 时都阻塞合并；区别在决策方——前者是 workflow 配置的持续规则，后者是提交者对单次提交的主动弃权。
 
 **status vs conclusion**：见 1.3.2。status 是进行到哪步（queued/in_progress/completed），conclusion 是结束的结局（success/failure/...）。
 

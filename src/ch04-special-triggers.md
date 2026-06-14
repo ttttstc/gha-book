@@ -1,4 +1,4 @@
-# 篇 4　特殊触发通道
+# 篇　4　特殊触发通道
 
 **本章核心问题**：**push 与 pull_request 之外，schedule、dispatch、workflow_run、评论类事件各自如何工作，它们为什么需要独立的信任规则？**
 
@@ -51,49 +51,17 @@ ChatOps 是通过聊天或评论触发运维操作的模式——例如在 PR �
 
 ### 4.1.5 概念关系图
 
-```mermaid
-flowchart TB
-    subgraph 时间驱动
-        S[schedule]
-    end
-    subgraph 人工或外部API驱动
-        WD[workflow_dispatch]
-        RD[repository_dispatch]
-    end
-    subgraph 上游驱动
-        WR[workflow_run]
-    end
-    subgraph 仓库元数据驱动
-        IC[issue_comment]
-        PRC[pull_request_review_comment]
-    end
-    S -.读默认分支.- DEF[默认分支 yaml]
-    WD -.可触发性看默认分支<br/>执行版本看所选 ref.- DEF
-    RD -.读默认分支.- DEF
-    WR -.读默认分支.- DEF
-    IC -.读默认分支.- DEF
-    PRC -.读默认分支.- DEF
-    classDef def fill:#fff8dc,stroke:#daa520
-    class DEF def
-```
+![图 4-1](pic/ch04-special-triggers/fig-01.png)
 
-本章五类事件全部以默认分支为定义读取基准——因为它们的触发者要么不是"正在提交代码的人"（schedule、dispatch、外部 API），要么是"任何人"（评论者），不能用触发侧的代码作为信任根。这是篇 2 三档信任分类中"锁定默认分支档"与"显式指定档"的具体落实。
+本章这些事件多数以默认分支为定义读取基准（schedule、repository_dispatch、workflow_run、issue_comment）——它们的触发者要么不是"正在提交代码的人"，要么是"任何人"（评论者），不能用触发侧的代码作为信任根。两个例外：workflow_dispatch 执行用所选 ref（"显式指定档"，见 4.4）；`pull_request_review` 与 `pull_request_review_comment` 虽常被并称"评论类"，实属 PR 事件族、读 PR 预合并 ref（同 pull_request，详见篇 2、篇 3）。这是篇 2 三档信任分类中"锁定默认分支档"与"显式指定档"的具体落实。
 
 ## 4.2 基础执行链路
 
 本章五类事件共享一条简化的执行链路（与篇 3 的 on/types/skip/branches/paths 五级判定相比，本章事件大多无 branches/paths 过滤）：
 
-```mermaid
-flowchart TD
-    A[特定条件出现<br/>时刻到 / 用户操作 / API 调用 / 上游完成 / 评论] --> B[读默认分支或所选 ref 的 yaml]
-    B --> C{on: 是否含此事件类型?}
-    C -- 否 --> X[不触发]
-    C -- 是 --> D{是否有 types 过滤?}
-    D -- 命中 --> R[创建 workflow run<br/>运行在默认分支或所选 ref 的上下文]
-    D -- 否 --> X
-```
+![图 4-2](pic/ch04-special-triggers/fig-02.png)
 
-读图指引：和篇 3 那条五级判定链比，本章事件大多省去了 branches/paths 过滤——只走"事件类型 + types"两关，过了就在默认分支（或所选 ref）的上下文里创建 run。
+读图指引：和前面那条五级判定链比，本章事件大多省去了 branches/paths 过滤——只走"事件类型 + types"两关，过了就在默认分支（或所选 ref）的上下文里创建 run。
 
 ## 4.3 `on.schedule`：定时触发
 
@@ -105,20 +73,13 @@ flowchart TD
 
 ### 二、运行机制
 
-```mermaid
-flowchart LR
-    A[默认分支上的 cron 声明] -->|注册| B[平台调度器]
-    B -->|到点| C{仓库活跃?}
-    C -- 否：连续 60 天<br/>无活动 --> D[自动停用<br/>UI 提示可重新启用]
-    C -- 是 --> E[以默认分支最新 SHA 创建 run]
-    E --> F[高负载时可能延迟<br/>非准时保证]
-```
+![图 4-3](pic/ch04-special-triggers/fig-03.png)
 
 **只认默认分支**。schedule 的定义来源 ref 是默认分支——非默认分支上写的 cron 完全不进入调度器，也不参与运行。详见篇 2 的 2.3。
 
 **非准时保证**。官方说明：高负载时段（含整点）schedule 触发可能延迟乃至偶发丢失，对时效敏感的任务不应依赖 cron 精确性。规避方法：避开整点；任务设计成幂等（错过即可补跑而不出错）；关键任务自带 watchdog 监控"上次成功跑过多久"。具体延迟数值官方未公开 SLA。
 
-**60 天不活跃自动停用**。公开仓库连续 60 天无活动（无 commit、PR、issue 等）后，所有定时 workflow 被自动停用，UI 上显示"This scheduled workflow is disabled because there hasn't been activity in this repository for at least 60 days"。该 workflow 最后修改者会在停用前约 23 天收到邮件通知。来源：[Disabling and enabling a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)。
+**60 天不活跃自动停用**。公开仓库连续 60 天无活动（无 commit、PR、issue 等）后，所有定时 workflow 被自动停用，UI 上显示"This scheduled workflow is disabled because there hasn't been activity in this repository for at least 60 days"。停用前 GitHub 会向相关用户发送通知邮件（具体提前量以收到的通知为准，官方文档未承诺固定天数）。来源：[Disabling and enabling a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)。
 
 应对方式：
 
@@ -196,20 +157,7 @@ inputs 支持的类型：`string`、`boolean`、`number`、`choice`、`environme
 
 **可触发性与执行版本两步分离**——这是 dispatch 最容易混淆的机制：
 
-```mermaid
-sequenceDiagram
-    participant U as 用户（UI 或 API）
-    participant GH as GitHub
-    Note over GH: 第一步 可触发性判定
-    GH->>GH: 默认分支上是否有该 workflow 文件，且文件含 on.workflow_dispatch？
-    alt 默认分支上不存在
-        GH-->>U: UI 看不到该 workflow，API 返回 not found
-    else 存在
-        U->>GH: 触发，选择 ref（默认是默认分支）
-        Note over GH: 第二步 执行版本选择
-        GH->>GH: 读所选 ref 树上的 workflow 文件并运行
-    end
-```
+![图 4-4](pic/ch04-special-triggers/fig-04.png)
 
 意思是：**判断 workflow 能否被手动触发，看默认分支**；**真正运行的是哪份代码、哪份 yaml，由触发时选的 ref 决定**。
 
@@ -326,7 +274,7 @@ repository_dispatch 把 GitHub Actions 接入"外部事件总线"——监控、
 on:
   workflow_run:
     workflows: ["Build"]              # 上游 workflow 的 name 字段（必填）
-    types: [completed]                # requested / in_progress / completed
+    types: [completed]                # requested / in_progress / completed；默认仅 requested
     branches: ["main"]                # 可选：上游 workflow 运行所在分支
 ```
 
@@ -366,7 +314,7 @@ jobs:
 
 **branches 过滤对象是上游分支**。`on.workflow_run.branches` 过滤的不是本下游事件的 ref，而是上游 workflow 运行所在的分支——这是篇 3 的 3.13 速查表中标注的特殊情形。
 
-**链深存在上限**。由 workflow_run 触发的 run 再触发下游存在层数限制，防止无限接力。具体层数官方未公开，设计上不应依赖深链。
+**链深上限为三层**。官方明确：不能用 workflow_run 把超过三层的 workflow 串接起来——A 触发 B、B 触发 C 之后，C 的 workflow_run 不会再触发第四层，以此防止无限接力。设计上不应依赖深链。
 
 ### 三、设计原因
 
@@ -387,7 +335,7 @@ jobs:
 - 改上游 name 会断链——把上游 name 视为契约，改名走评审。平台实现层面这一脆弱性短期内不会消除。
 - 与 fork PR 安全模式：详见篇 10。
 
-## 4.7 评论类事件：issue_comment、pull_request_review_comment
+## 4.7 issue_comment 评论触发（兼辨 pull_request_review / review_comment）
 
 **这个定义解决的问题**：让仓库元数据动作（评论、审查、加标签）成为 workflow 触发器，实现 ChatOps、PR 协作自动化等。
 
@@ -411,14 +359,14 @@ jobs:
     if: github.event.issue.pull_request != null    # 存在则是 PR 评论
 ```
 
-**锁默认分支**。所有评论类事件都读默认分支的 yaml、运行在默认分支上下文（详见篇 2 的 2.3）。
+**issue_comment 锁默认分支**。issue_comment（含 PR 会话评论）读默认分支的 yaml、运行在默认分支上下文（详见篇 2 的 2.3）。但 `pull_request_review` 与 `pull_request_review_comment` 不同：它们属 PR 事件族，读 PR 预合并 ref（`refs/pull/N/merge`）、沿用 pull_request 的信任模型（fork 来源只读、无 secrets），并非默认分支。本节其余内容针对 issue_comment。
 
-**payload 携带 PR 元数据**。即便上下文锁默认分支，event 仍下发 PR 的 head/base/merge SHA 与评论者信息，供 workflow 显式取用。如果 ChatOps 流程需要操作 PR 代码，必须显式 checkout：
+**payload 只给 PR 链接、不给 SHA**。issue_comment 的 `github.event.issue.pull_request` 只含 URL（url/html_url/diff_url/patch_url/merged_at），**没有 head/base SHA**；要操作 PR 代码，用 PR 号 `github.event.issue.number` 取 `refs/pull/N/head` 显式 checkout：
 
 ```yaml
 - uses: actions/checkout@v4
   with:
-    ref: ${{ github.event.issue.pull_request.head.sha }}
+    ref: refs/pull/${{ github.event.issue.number }}/head   # 取 PR head 提交
 ```
 
 **评论者可能是任何人**——尤其在公开仓库。workflow 必须先校验权限：
@@ -456,12 +404,12 @@ payload 完整下发 PR 信息：锁定的是定义与默认上下文，不是�
 
 ## 本章要点收束
 
-- 本章五类事件共同特征：触发者与代码作者解耦，因此必须用"不跟随触发内容"的信任策略——锁默认分支（schedule、repository_dispatch、workflow_run、评论类）或允许显式选 ref（workflow_dispatch）。
+- 本章五类事件共同特征：触发者与代码作者解耦，因此必须用"不跟随触发内容"的信任策略——锁默认分支（schedule、repository_dispatch、workflow_run、issue_comment）或允许显式选 ref（workflow_dispatch）。pull_request_review / review_comment 例外——它们属 PR 事件族、读预合并 ref。
 - schedule 三条硬限：只认默认分支、非准时保证、60 天不活跃自动停用；调试通道是并挂 workflow_dispatch。
 - workflow_dispatch 的两步分离：可触发性看默认分支，执行版本看所选 ref——新写的 dispatch workflow 在未合入默认分支前 UI 上看不到。
 - workflow_dispatch 的 inputs 与 github.event.inputs 是两个上下文：前者保留类型，后者一律字符串。
 - workflow_run 是 run 边界的接力，下游运行在全新信任上下文，仅经 payload 传上游元数据。
-- 评论类事件须做权限校验——评论者可能是任何人。
+- 评论 / 评审触发（issue_comment、pull_request_review 族）须做权限校验——触发者可能是任何人。
 
 ## 高频疑问
 
@@ -481,11 +429,11 @@ payload 完整下发 PR 信息：锁定的是定义与默认上下文，不是�
 答：`github.event.inputs.*` 全是字符串。改用 `inputs.*` 取真布尔值。详见 4.4。
 
 **问题 6**：在 PR 里评论 `/deploy`，为什么跑的是默认分支的旧逻辑？
-答：评论类事件定义与上下文都在默认分支；要操作 PR 代码需显式 checkout payload 里的 head SHA。详见 4.7。
+答：issue_comment（PR 会话评论）定义与上下文都在默认分支；要操作 PR 代码需显式 checkout payload 里的 head SHA。详见 4.7。
 
 **问题 7**：工作流改了上游 name 后下游不再触发？
 答：workflow_run 按 name 匹配，改名等于断链。把 name 当契约对待。详见 4.6。
 
 ---
 
-**范围外说明**：deployment 与 deployment_status 事件通道；merge_group 事件；GitHub App 自定义事件接入；具体的"链深上限"层数。
+**范围外说明**：deployment 与 deployment_status 事件通道；merge_group 事件；GitHub App 自定义事件接入；超出三层链深后平台的具体报错形式。

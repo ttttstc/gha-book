@@ -1,4 +1,4 @@
-# 篇 1　架构与执行模型总览
+# 篇　1　架构与执行模型总览
 
 **本章核心问题**：**GitHub Actions 把一次自动化拆成 workflow → job → step 三层，并把编排放在服务端、执行下放到 Runner——这套架构的隔离边界在哪里、状态如何流转、对象如何识别？**
 
@@ -37,20 +37,7 @@ GitHub Actions 用四级对象组织一次自动化执行。每级对象有明�
 
 ### 1.1.2 包含关系图
 
-```mermaid
-flowchart TB
-    W[workflow<br/>一个 yaml 文件] -->|事件触发| R1[workflow run 第一次]
-    W -->|事件再触发| R2[workflow run 第二次]
-    R1 --> J1[job: build]
-    R1 --> J2[job: test]
-    J1 --> S11[step 1: checkout]
-    J1 --> S12[step 2: build]
-    J2 --> S21[step 1: checkout]
-    J2 --> S22[step 2: test]
-
-    classDef boundary fill:#fff,stroke:#888,stroke-dasharray: 5 5
-    class J1,J2 boundary
-```
+![图 1-1](pic/ch01-architecture/fig-01.png)
 
 虚线框表示隔离边界——两个 job 默认在两台不同机器上跑，互不可见。这条边界是后续两条规则的来源：
 
@@ -61,22 +48,7 @@ flowchart TB
 
 GitHub Actions 是分离架构。理解这条分界，是理解后续大量行为的钥匙。
 
-```mermaid
-flowchart TB
-    subgraph Server["GitHub 服务端 编排侧"]
-        A[事件接收与 workflow 发现] --> B[触发判定]
-        B --> C[run 创建与编排期表达式求值]
-        C --> D[Job DAG 调度与排队]
-        D --> E[权限决断<br/>铸造 GITHUB_TOKEN<br/>选定 secrets]
-    end
-    subgraph Runner["Runner 执行侧"]
-        F[长轮询领取 job] --> G[准备环境、checkout]
-        G --> H[逐 step 执行]
-        H --> I[日志、状态、输出回传]
-    end
-    E -->|派发 job：定义 + 上下文 + 凭据包| F
-    I -->|状态| D
-```
+![图 1-2](pic/ch01-architecture/fig-02.png)
 
 服务端做的事，可以总结为"决定跑什么、什么时候跑、给什么权限"；Runner 做的事就一句话："按服务端的指示去跑"。
 
@@ -94,27 +66,7 @@ flowchart TB
 
 ### 1.3.1 状态机
 
-```mermaid
-stateDiagram-v2
-    [*] --> queued: 创建
-    queued --> waiting: 命中 environment 审批门禁<br/>或 deployment 保护规则
-    waiting --> queued: 审批通过
-    queued --> in_progress: runner 领取
-    in_progress --> completed
-    waiting --> completed: 拒绝审批
-    queued --> completed: 取消 / 跳过
-    in_progress --> completed: 完成 / 取消 / 超时
-
-    state completed {
-        [*] --> success: 全部通过
-        [*] --> failure: 至少一步失败
-        [*] --> cancelled: 被取消
-        [*] --> timed_out: 超时
-        [*] --> skipped: if 不满足或上游失败导致跳过
-        [*] --> action_required: 需要外部动作
-        [*] --> neutral: 中性结果
-    }
-```
+![图 1-3](pic/ch01-architecture/fig-03.png)
 
 读这张图抓两层：外层是 `status`（queued、waiting、in_progress、completed）——run 或 job 此刻走到哪一步；completed 框里那层才是 `conclusion`（success、failure、cancelled……）——结束时的结局。一个还没跑完的 run 没有 conclusion。下一节就专讲这两层为什么必须分开看。
 

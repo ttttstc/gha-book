@@ -1,4 +1,4 @@
-# 篇 2　事件接收与 workflow 发现
+# 篇　2　事件接收与 workflow 发现
 
 **本章核心问题**：**一个事件发生后，GitHub 从哪里、按什么规则找到要运行的 workflow 定义？**
 
@@ -47,35 +47,15 @@ ref（reference）是 Git 引用，是分支、标签等的统一抽象。常见
 
 ### 2.1.4 概念关系图
 
-```mermaid
-flowchart LR
-    E["事件 发生"] --> S{"按事件类型<br/>选定义来源 ref"}
-    S --> T["读该 ref 对应的 commit 树<br/>下 .github/workflows/ 的全部 yaml"]
-    T --> P["逐文件解析 on:<br/>命中则创建 run<br/>详见篇 3"]
-    classDef key fill:#fff8dc,stroke:#daa520
-    class S,T key
-```
+![图 2-1](pic/ch02-event-discovery/fig-01.png)
 
-读图指引：高亮的两步是关键——先按事件类型选定 ref，再读那个 ref 对应的代码树。整个发现流程就是"选树 → 读树 → 解析 on"，下面 2.3 会把"选哪棵树"的规则铺成完整矩阵。
+读图指引：高亮的两步是关键——先按事件类型选定 ref，再读那个 ref 对应的代码树。整个发现流程就是"选树 → 读树 → 解析 on"，后面会把"选哪棵树"的规则铺成完整矩阵。
 
 ## 2.2 基础执行链路
 
 事件到达 GitHub Actions 后，发现阶段的完整动作如下：
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant E as 事件源（push / PR / 定时 / API）
-    participant S as GitHub Actions 服务
-    participant G as Git 存储
-    E->>S: 事件发生（携带 repo、ref、SHA 等要素）
-    S->>S: 按事件类型确定定义来源 ref（详见 2.3 矩阵）
-    S->>G: 解析来源 ref → commit SHA
-    S->>G: 读取该 SHA 树中 .github/workflows/ 下所有 .yml/.yaml
-    G-->>S: 返回文件清单与内容
-    S->>S: 逐文件解析 on 配置（进入篇 3 的触发判定）
-    S->>S: 对命中的每个 workflow 创建 workflow run
-```
+![图 2-2](pic/ch02-event-discovery/fig-02.png)
 
 发现阶段有两条贯穿性质：
 
@@ -95,7 +75,7 @@ sequenceDiagram
 | `schedule` | 默认分支 | 默认分支最新树 | 非默认分支上写 cron 完全不生效 |
 | `workflow_dispatch` | 触发时**用户指定的 ref**（默认是默认分支）；**前提**：workflow 文件须已存在于默认分支，否则事件不被接收 | 指定 ref 的树 | "可触发性"与"执行版本"两步分离——可触发性由默认分支决定，执行版本由所选 ref 决定 |
 | `repository_dispatch` | 默认分支 | 默认分支最新树 | 外部 API 触发统一走默认分支 |
-| `issue_comment` 及评论类事件 | 默认分支 | 默认分支最新树 | PR 下的评论也一样——评论事件一律不读 PR 分支的 workflow 定义 |
+| `issue_comment` | 默认分支 | 默认分支最新树 | 含 PR 会话评论；不读 PR 分支的定义。注意 pull_request_review / review_comment 属上面 PR 族、读预合并树 |
 | `workflow_run` | 默认分支 | 默认分支最新树 | 链式触发的下游必须先合入默认分支 |
 | `workflow_call` | 调用方 `uses:` 中指定的 `@ref` | 被引用仓库该 ref 的树 | 定位逻辑同样是 repo + ref + path 三元组 |
 | `release`、tag push | tag 对应的 commit | tag 指向的树 | 发布流水线以 tag 时点的定义为准 |
@@ -106,18 +86,9 @@ sequenceDiagram
 
 把矩阵里的 10 类事件按"定义来源 ref 的语义"重新归类，会发现它们其实分成三档：
 
-```mermaid
-flowchart TD
-    EV[事件] --> C{触发者是谁？}
-    C -->|对仓库已有 push/PR 权限| F["跟随触发代码档<br/>push、pull_request 合并树"]
-    C -->|可能是任何人<br/>评论者、定时器、外部 API| L["锁定默认分支档<br/>schedule、issue_comment、<br/>workflow_run、repository_dispatch"]
-    C -->|已通过仓库写权限校验| E["显式指定档<br/>workflow_dispatch、workflow_call"]
-    F -->|信任级别| F2[直接信任：触发者本就有权改这份 workflow]
-    L -->|信任级别| L2[最高保守：不信任触发者，<br/>用主仓权威版本]
-    E -->|信任级别| E2[用户负责：触发者自选 ref，<br/>自担责任]
-```
+![图 2-3](pic/ch02-event-discovery/fig-03.png)
 
-读图指引：顺着"触发者是谁"往下分三条路——有写权限的人（push、PR）、可能是任何人（评论、定时、外部 API）、已验证写权限的人（dispatch、call），分别落到"直接信任、最高保守、用户负责"三档。抓住这个分法，2.3 矩阵里十类事件该读哪棵树就有了统一逻辑。这三档的设计原因见 2.6 节。
+读图指引：顺着"触发者是谁"往下分三条路——有写权限的人（push、PR）、可能是任何人（评论、定时、外部 API）、已验证写权限的人（dispatch、call），分别落到"直接信任、最高保守、用户负责"三档。抓住这个分法，十类事件该读哪棵树就有了统一逻辑。
 
 ### 2.3.2 push：定义跟随推送内容
 
@@ -143,34 +114,21 @@ fork PR 在此基础上叠加安全收口，见 2.4。
 
 ### 2.3.4 默认分支锁定族
 
-`schedule`、`issue_comment` 等评论类、`workflow_run`、`repository_dispatch` 都属于这一档。共同行为：定义来源 ref 是默认分支，运行时 `GITHUB_REF` 和 `GITHUB_SHA` 也指向默认分支最新提交。
+`schedule`、`issue_comment`、`workflow_run`、`repository_dispatch` 都属于这一档（pull_request_review / review_comment 虽是评论，却属 PR 族、读预合并 ref，不在此列）。共同行为：定义来源 ref 是默认分支，运行时 `GITHUB_REF` 和 `GITHUB_SHA` 也指向默认分支最新提交。
 
 各自要点：
 
 | 事件 | 关键行为 |
 |---|---|
 | `schedule` | feature 分支上的 cron 定义是无效配置；调试期标准做法是同一文件并挂 `workflow_dispatch`（详见篇 4）|
-| 评论类（issue_comment 等）| event payload 中仍下发 PR 的 head/base/merge SHA，供 workflow **显式 checkout** 不可信代码；默认不碰，碰则自担风险（应配合 environment 审批）|
+| `issue_comment` | payload 只给 PR 链接（`issue.pull_request` 是 URL，无 SHA）；要 checkout PR 代码用 `refs/pull/N/head`，自担风险（应配合 environment 审批）|
 | `workflow_run` | 上游 run 完成才触发；下游定义必须已在默认分支 |
 
 ### 2.3.5 workflow_dispatch：可触发性与执行版本两步分离
 
 `workflow_dispatch` 是矩阵中唯一一个"每次触发都允许用户选 ref"的事件。它的判定分两步：
 
-```mermaid
-sequenceDiagram
-    participant U as 用户（UI 或 API）
-    participant GH as GitHub
-    Note over GH: 第一步 可触发性判定
-    GH->>GH: 检查默认分支上是否有该 workflow 文件<br/>且文件包含 on.workflow_dispatch
-    alt 文件不存在于默认分支
-        GH-->>U: UI 上看不到该 workflow，API 报 not found
-    else 存在
-        U->>GH: 触发，指定 ref（默认是默认分支）
-        Note over GH: 第二步 执行版本选择
-        GH->>GH: 读所选 ref 树上的 workflow 文件并运行
-    end
-```
+![图 2-4](pic/ch02-event-discovery/fig-04.png)
 
 也就是说：判断这个 workflow 能不能被手动触发，看默认分支；真正运行的是哪份代码、哪份 yaml，由触发时选的 ref 决定。
 
@@ -221,8 +179,39 @@ GitHub Actions 没有"创建流水线"的入口——没有注册按钮、没有
 - **PR 选错 base 的双盲态**：PR 的目标分支选错时，可能出现"两边 workflow 都不跑"——预合并树里那个 workflow 的 branches 不匹配实际 base，而匹配的那个版本不在这棵树里；详见篇 3 的 3.5。
 - **数字 job ID 不在环境变量里**：当需要 API 操作单个 job 时（取日志、取消单 job），不能直接用环境变量拿到，需要按 run_id 查 jobs 列表再按 name 匹配；详见篇 1 的 1.4。
 
+## 2.8 发现层的实现机制解析
+
+把视角从"使用者"切到"平台实现方"：给定一个事件，怎么确定性地、又安全地找到要运行的 workflow 定义？前面几节描述的外部行为，落到实现上是六个必须做对的动作。下面区分两类信息——**可观测行为**指官方明确或沙箱可复现的事实，**实现取舍**指机制层面的设计选择，不代表 GitHub 内部就这么实现。
+
+![图 2-5](pic/ch02-event-discovery/fig-05.png)
+
+读图指引：发现层把一个事件确定地、安全地变成"要跑的 workflow 定义"——归一化事件 → 按类型查来源 ref 决策表 → ref 解析成 SHA（PR 先试合并）→ 从 Git 存储直读 yaml blob → 单文件容错解析 → fork 安全收口。整条链不上执行机、按 SHA 缓存。下面六点逐一拆。
+
+**一、事件归一化。** 入口五花八门——Git 推送、PR 操作、定时器到点、外部 API、评论。实现上先把它们归一成统一的内部事件结构，至少含 `event_type`、`repo`、触发侧的 ref 与 SHA、`actor`、原始 `payload`；后续判定只认这个结构，不再回看原始来源。
+
+**二、定义来源 ref 决策表（核心状态）。** 发现层最该显式维护的状态，是一张"事件类型 → 来源 ref 策略"的表。可观测行为把所有事件归为三档：
+
+| 策略档 | 来源 ref | 代表事件 |
+|---|---|---|
+| 跟随触发 | 触发侧 ref（push 用推送后树，PR 用预合并树） | push、pull_request |
+| 锁定默认分支 | 仓库默认分支 HEAD | schedule、repository_dispatch、workflow_run、issue_comment、pull_request_target |
+| 所选 ref | 触发时显式指定的 ref（须已存在于默认分支） | workflow_dispatch、workflow_call |
+
+这张表是发现层的根本——它决定"哪份代码里的 workflow 定义说了算"。实现取舍是把它做成一处显式配置、而非散落在各事件分支里：pull_request 与 pull_request_target 的双路径，本质就是这张表相邻两行被赋予了截然不同的信任级别，一旦两行混用就是提权漏洞（实现链路见 3.14）。
+
+**三、ref 解析为 SHA。** 把来源 ref（分支名 / tag / 预合并 ref）解析成确定的 commit SHA，后续读取、缓存、审计都以它为锚。PR 场景这一步要先在后台试合并 head 与 base、生成预合并提交并挂到 `refs/pull/N/merge`，提议方只能看到结果——预合并 ref 的存在与语义是可观测的。
+
+**四、读树，纯 object、不上执行机。** 一个可观测的事实是：发现在 runner 分配之前就完成——事件命中后排队中的 run 立即出现，此刻尚无执行机。据此，实现取舍是按 SHA 从 Git 存储侧用 bare repo 的 object 直读 `.github/workflows/` 下的 blob，不 checkout、不占执行机：单次毫秒级，且从根上避免了"在不可信代码的工作区里读定义"。
+
+**五、容错解析。** 可观测行为是：一个 workflow 文件语法错误，只让那一个失效，同目录其他 workflow 照常触发。实现时解析器必须捕获单文件异常、跳过并继续，绝不能一个文件解析失败就中断整个发现流程。
+
+**六、安全收口与缓存。** 两条可观测的安全收口：fork PR 中**新增**的 workflow 文件不被识别——可触发的 workflow 必须已存在于来源树；首次贡献者的 fork PR 默认需维护者批准才运行。性能上的实现取舍：按 `(repo_id, source_sha)` 缓存解析结果，SHA 内容寻址、不变则缓存永久有效、无需失效逻辑。
+
+**这一层要维护的状态归纳起来就四样**：一张事件类型决策表、一套 ref→SHA 解析（含 PR 预合并生成）、一层按 SHA 的解析缓存、两条 fork 安全收口。做对这四样，发现层就既确定又安全。命中的 workflow 接下来进入 `on` 过滤判定，那是篇 3 的主题；其中 pull_request_target 的完整实现链路见 3.14。
+
 ## 本章要点收束
 
+- 发现层的实现可归纳为四样要维护的状态：事件类型决策表、ref→SHA 解析（含 PR 预合并）、按 SHA 的解析缓存、两条 fork 安全收口（2.8）。
 - workflow 不是平台中的注册实体，而是 `.github/workflows/` 目录下的 YAML 文件。它的"算不算数"由"事件 + 来源 ref 上的文件存在性"决定。
 - 不同事件类型绑定不同的定义来源 ref（2.3 矩阵）；按信任程度分三档：跟随触发代码、锁定默认分支、显式指定。
 - pull_request 走预合并树——这是 PR 中改 CI 配置能预览效果的原因；冲突时 workflow 不触发，是冲突信号而非故障。
@@ -232,7 +221,7 @@ GitHub Actions 没有"创建流水线"的入口——没有注册按钮、没有
 ## 高频疑问
 
 **问题 1**：我改了 workflow 文件，什么时候生效？
-答：取决于事件类型——push 立即生效（读 after 树）；pull_request 经预合并树生效；schedule、评论类等必须合入默认分支才生效。详见 2.3 矩阵。
+答：取决于事件类型——push 立即生效（读 after 树）；pull_request 经预合并树生效；schedule、issue_comment 等必须合入默认分支才生效。详见 2.3 矩阵。
 
 **问题 2**：别的分支的 workflow 会不会被我的事件误触发？
 答：不会。一次事件只评估一棵树，别的分支的 yaml 根本不在评估范围。详见 2.2。

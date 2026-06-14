@@ -1,4 +1,4 @@
-# 篇 5　Run 初始化、作用域与上下文体系
+# 篇　5　Run 初始化、作用域与上下文体系
 
 **本章核心问题**：**为什么 `secrets` 能写进 step 的 env，却不能写进 `runs-on`？**
 
@@ -51,15 +51,7 @@ env、defaults、permissions 这三个配置可以写在 workflow、job、step �
 
 ### 5.1.5 概念关系图
 
-```mermaid
-flowchart TB
-    EXPR["表达式 ${{ }}"] -->|引用| CTX[12 个上下文]
-    EXPR -->|调用| FN[内置函数<br/>contains / hashFiles / fromJSON ...]
-    CTX -->|就绪时刻| T1[编排期就绪<br/>github vars secrets inputs strategy matrix]
-    CTX -->|就绪时刻| T2[运行期才填充<br/>env job steps runner needs ...]
-    EXPR -->|求值时刻取决于字段| F1[编排期字段<br/>runs-on if strategy concurrency]
-    EXPR -->|求值时刻取决于字段| F2[运行期字段<br/>run with env name]
-```
+![图 5-1](pic/ch05-contexts/fig-01.png)
 
 读图指引：左边 12 个上下文按"何时就绪"分两拨，右边字段按"何时求值"分两拨。一个表达式能不能用，就看这两拨在时间上对不对得上——编排期的字段去引用运行期才就绪的上下文（比如 `runs-on` 引用 `secrets`），必然落空。这是全章的总纲。
 
@@ -67,24 +59,7 @@ flowchart TB
 
 把序章那张全生命周期时序图聚焦到表达式求值这一段，能清楚看到 `${{ }}` 在两个时刻、两台主体之间是怎么被处理的。官方文档对这个过程有一句直白的描述：if 判断由 GitHub Actions 处理，结果为真时 job 才被派发到 runner；job 到了 runner 之后，step 才执行、才引用 runner 上的 `$GITHUB_REF`。这句话就是下面这张图的文字版。
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant GH as GitHub 服务端（编排期）
-    participant RN as Runner（运行期）
-
-    Note over GH: 创建 run
-    GH->>GH: 求值 job 级字段：runs-on、if、strategy、<br/>concurrency、environment、container
-    Note over GH: 此刻无 runner，无 step 输出，secrets 未注入
-    GH->>GH: 展开 matrix → 一组 job 实例
-    GH->>GH: 决断 permissions，选定要注入的 secrets
-
-    GH-->>RN: 派发 job（带定义、上下文快照、凭据包）
-
-    Note over RN: 此刻机器、环境、secrets 已就位
-    RN->>RN: 逐 step 求值：run、with、env、step 级 if、name
-    RN->>RN: steps / job / runner / needs 等上下文随执行填充
-```
+![图 5-2](pic/ch05-contexts/fig-02.png)
 
 这张图解释了本章开头的问题。`runs-on` 在第 2 步求值——那一刻 secrets 还在服务端的保险箱里，根本没发往任何地方，所以 `runs-on: ${{ secrets.X }}` 拿不到值。`run` 在派发之后求值——secrets 已经随凭据包到了 runner，所以 `run: deploy --token ${{ secrets.X }}` 能拿到值。
 
@@ -138,7 +113,7 @@ jobs:
 | `vars` | 仓库 / 组织 / 环境配置变量 | 编排期 | 全 run | 明文；同名优先级 环境 > 仓库 > 组织 |
 | `secrets` | 平台加密存储 + 自动的 GITHUB_TOKEN | 派发后注入 runner | 运行类字段 | 加密、日志打码；调度类字段不可用（5.3） |
 | `inputs` | workflow_call / workflow_dispatch 传参 | 编排期 | 本 run | 保留类型（boolean/number 不退化成字符串） |
-| `env` | workflow/job/step 的 env: + 运行时 GITHUB_ENV | 运行期 | 按作用域 | **job 级 if 里读不到**——见下方说明 |
+| `env` | workflow/job/step 的 env: + 运行时 GITHUB_ENV | 运行期 | 仅声明的作用域内可见（workflow 级覆盖整 run、job 级仅本 job、step 级仅本 step） | **job 级 if 里读不到**——见下方说明 |
 | `job` | 当前 job 运行态（status、container、services） | 运行期 | 本 job | |
 | `jobs` | reusable workflow 的对外 outputs 汇总 | 上游完成后 | 仅 workflow_call 出口 | 只在 on.workflow_call.outputs 处可用 |
 | `steps` | 已完成 step 的 outputs / outcome / conclusion | 运行期逐步填充 | 本 job | 需 step 有 id |
@@ -180,12 +155,12 @@ github 上下文在每个事件下都全量就绪，但**字段取值随事件�
 
 | 事件 | github.ref | github.sha | 说明 |
 |---|---|---|---|
-| push | refs/heads/分支 | 推送后 commit | |
-| pull_request | refs/pull/N/merge | 预合并提交 | head/base 经 github.event.pull_request.head.sha / base.sha 取 |
-| pull_request_target | 默认分支 | 默认分支 head | |
-| schedule / 评论类 / workflow_run / repository_dispatch | 默认分支 | 默认分支 head | |
-| workflow_dispatch | 所选 ref | 所选 ref head | |
-| tag push / release | refs/tags/标签 | tag 指向 commit | |
+| push | refs/heads/分支 | 推送后 commit | 多 commit push 时 sha 取最后一个（payload `after`） |
+| pull_request（含 review / review_comment 同族） | refs/pull/N/merge | 预合并提交 | head/base 经 github.event.pull_request.head.sha / base.sha 取 |
+| pull_request_target | 默认分支 | 默认分支 head | 锁定默认分支防 fork 提权（详见篇 10） |
+| schedule / issue_comment / workflow_run / repository_dispatch | 默认分支 | 默认分支 head | issue_comment 才读默认分支；review / review_comment 属上一行 PR 族 |
+| workflow_dispatch | 所选 ref | 所选 ref head | 触发时可在 UI/API 选 ref（前提：workflow 文件须已在默认分支） |
+| tag push / release | refs/tags/标签 | tag 指向 commit | 用于发布流水线，定义钉在 tag 时刻的快照 |
 | workflow_call 内 | **caller 的取值** | **caller 的取值** | 被调方自身的 ref 要经 github.workflow_ref / workflow_sha 取（详见篇 11） |
 
 pull_request 这一行是高频坑：`github.sha` 是预合并提交，不是 PR 提议方那份代码的 SHA。要 checkout 提议方代码本身，用 `github.event.pull_request.head.sha`（详见篇 3 的 3.10）。
@@ -194,22 +169,7 @@ pull_request 这一行是高频坑：`github.sha` 是预合并提交，不是 PR
 
 这三个配置都能写在 workflow、job、step 三层（permissions 不能写 step 级）。覆盖规则有两种，不能混为一谈。
 
-```mermaid
-flowchart TB
-    subgraph W["workflow 级"]
-        WE["env: 全局默认"]
-        WP["permissions: 全局基线"]
-    end
-    subgraph J["job 级"]
-        JE["env: 同名覆盖 workflow 级"]
-        JP["permissions: 整组替换 workflow 级"]
-    end
-    subgraph S["step 级"]
-        SE["env: 同名再覆盖"]
-    end
-    WE --> JE --> SE
-    WP --> JP
-```
+![图 5-3](pic/ch05-contexts/fig-03.png)
 
 **env 是同名键覆盖、其余继承**。job 级 env 定义了 `FOO`，覆盖 workflow 级的 `FOO`；workflow 级还有个 `BAR` 没被 job 重定义，job 里照样能读到 `BAR`。这是常规的就近覆盖。
 
@@ -262,8 +222,31 @@ jobs:
 - **github.sha 在 PR 下不是 head**：是预合并提交；要 head 用 `github.event.pull_request.head.sha`。
 - **引用拼错属性静默返回空**：`${{ steps.bild.outputs.x }}`（build 拼错）不报错，只给空字符串——查"变量为空"先查拼写和 id。
 
+## 5.11 实现机制解析：上下文与两阶段求值
+
+从实现方看，本章的"求值时机"不是一个比喻——它对应两个物理上分离的求值器。把这两个求值器、它们各自能看见的上下文、以及之间的快照传递讲清楚，整套上下文系统的行为就有了实现层的解释。仍区分两类信息：**可观测行为**与**实现取舍**。
+
+![图 5-4](pic/ch05-contexts/fig-04.png)
+
+读图指引：两个求值器分处两侧——服务端编排期求值器管 runs-on、if、strategy、concurrency、environment、container；Runner 运行期求值器管 run、with、env、name、step 级 if。中间一道上下文可用性白名单（没列入即不可用），secrets 绝不进编排期、只随凭据包在 Runner 侧注入。
+
+**一、两个求值器、两个时机。** 编排期求值在服务端、运行期求值在 runner——这是可观测的：runs-on、job 级 if 在 runner 分配前就已决出结果（不满足的 job 直接 skipped、不占机器），而 run、step 级 if 要到 step 执行时才生效。实现上据此切成两个求值器：服务端求值器处理 runs-on、if、strategy、concurrency、environment、container；runner 求值器处理 run、with、env、name、step 级 if。一个字段归哪个求值器，由"它的值必须在何时确定"决定。
+
+**二、上下文可用性是一张白名单。** 哪个字段在哪个时机能访问哪些上下文，实现上应做成一张显式白名单、而非反向黑名单。可观测行为是 fail-closed：没列入的组合一律按不可用处理（求值得空或报错），新增字段默认关闭。这条与 secrets 的调度期禁用同源——宁可少给，不可默认放开一个没评估过安全影响的口子。
+
+**三、secrets 的注入时机是安全红线。** 编排期求值器**绝不能**看见 secrets。原因是可观测的：编排期字段的求值结果会变成可旁路观测的元数据——runs-on 的标签进调度日志、concurrency 组名进并发面板、matrix 维度值进 job 名。实现上必须把 secrets 的注入推迟到"job 落到哪台机器、以什么身份运行都已确定之后"，只随凭据包下发到 runner 侧求值器。这正是"secrets 不能写在 runs-on 里"的机制根因。
+
+**四、上下文快照随 job 派发。** 服务端为每个 job 实例构建一份上下文快照——github（本次事件全量）、该实例的 matrix 取值、已完成上游的 needs 结果与 outputs、选定的 vars——连同凭据包一起下发。runner 侧求值器以这份快照为基底，再在执行中逐步填充运行期才有的 steps、job、runner 上下文。这一层要维护的状态，就是"每个 job 实例一份快照"。
+
+**五、跨 workflow_call 边界的求值归属。** 可重用工作流里 github 上下文恒为 caller——这是可观测行为。机制上把 callee 当作 caller 这次运行的一部分来求值：事件还是那一个事件，所以 github 不换；要让 callee 知道自身来源，单独提供 workflow_ref / workflow_sha 两个字段指向 callee 文件本身（详见 11.3、14.3）。
+
+**六、求值器本身有开源参照。** 运行期求值器有官方开源依据——actions/runner 仓库内含表达式求值的实现（函数、上下文访问、类型规则都在其中），是理解运行期求值最直接的参照。编排期求值器属服务端闭源部分，但其外部行为（哪些字段、能访问哪些上下文）由官方 Context availability 文档给定，按那张表实现即可。
+
+**归纳：上下文系统在实现上要维护的状态**——两个求值器（按求值时机分派字段）、一张上下文可用性白名单、每个 job 实例一份上下文快照、secrets 推迟到 runner 侧注入。把 secrets 注入时机这条守住，整个安全模型的"调度决策与敏感数据物理隔离"就立住了。
+
 ## 本章要点收束
 
+- 上下文系统在实现上是两个求值器（服务端编排期、runner 运行期）＋ 一张可用性白名单 ＋ 每个 job 一份上下文快照 ＋ secrets 推迟到 runner 注入（5.11）。
 - `${{ }}` 的可用性由求值时刻决定，不是一张要背的清单。问两件事：字段何时求值、上下文何时就绪。
 - 编排期（服务端，定机器/权限）与运行期（runner，跑 step）是表达式系统的分水岭。secrets 在派发后才注入，所以进不了任何编排期字段。
 - 12 个上下文按就绪时刻分两拨：github/vars/secrets/inputs/strategy/matrix 编排期可用，env/job/steps/runner/needs 运行期才填充。

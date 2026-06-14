@@ -1,4 +1,4 @@
-# 篇 7　Runner 派发协议与执行环境
+# 篇　7　Runner 派发协议与执行环境
 
 **本章核心问题**：**服务端把 job 决定好了，它是怎么交到 runner 手上的——是服务端推过去，还是 runner 自己来拿？**
 
@@ -35,14 +35,7 @@ ARC 是在 Kubernetes 上动态伸缩 self-hosted runner 的官方控制器。�
 
 ### 7.1.5 概念关系图
 
-```mermaid
-flowchart LR
-    GH[GitHub 服务端] -->|job 入队| Q[job 队列<br/>按标签标注]
-    R1[托管 runner<br/>每 job 新机器] -->|长轮询拉取| Q
-    R2[self-hosted runner<br/>常驻自有机器] -->|长轮询拉取| Q
-    R3[ARC 动态 runner<br/>K8s Pod 按需起] -->|长轮询拉取| Q
-    R1 & R2 & R3 -->|执行 + 回传日志状态| GH
-```
+![图 7-1](pic/ch07-runner-protocol/fig-01.png)
 
 读图指引：三类 runner（托管、self-hosted、ARC 动态）做的是同一件事——主动向 job 队列长轮询拉活、干完回传。差别只在机器谁提供、用完是否销毁。记住"都是 runner 来拉、不是服务端去推"这一点，后面的注册、排队、安全边界都顺理成章。
 
@@ -58,31 +51,7 @@ self-hosted runner 上线要先注册：用一个注册 token 把 runner 登记�
 
 ### 二、领取 job 的完整时序
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant GH as GitHub 服务端
-    participant Q as job 队列
-    participant RN as runner（常驻轮询）
-
-    Note over GH,Q: 编排期把 job 放入队列，标注所需标签（runs-on）
-    GH->>Q: job 入队 [self-hosted, linux]
-
-    loop 长轮询
-        RN->>GH: 我在线，标签 [self-hosted, linux, x64]，有活吗
-        alt 有匹配的 job
-            GH->>RN: 派发该 job（定义 + 上下文快照 + 凭据包）
-        else 暂时没有
-            GH-->>RN: 挂住连接，有活再返回
-        end
-    end
-
-    RN->>RN: 准备环境、checkout、逐 step 执行
-    loop 执行期间
-        RN->>GH: 心跳 + 实时日志分块上传
-    end
-    RN->>GH: 回传最终状态、step 结论、job outputs
-```
+![图 7-2](pic/ch07-runner-protocol/fig-02.png)
 
 几条关键事实：
 
@@ -122,17 +91,7 @@ sequenceDiagram
 
 托管 runner 每个 job 都是干净的新机器，self-hosted 不是——上一个 job 留下的进程、临时文件、环境变量、checkout 出来的代码，下一个 job 可能还看得见。
 
-```mermaid
-flowchart LR
-    subgraph 托管
-        J1[job1 新机器] -->|销毁| GONE[彻底清除]
-        J2[job2 又一台新机器] 
-    end
-    subgraph selfhosted["self-hosted"]
-        K1[job1] -->|残留文件/进程| SAME[同一台机器]
-        SAME -->|可能被读到| K2[job2]
-    end
-```
+![图 7-3](pic/ch07-runner-protocol/fig-03.png)
 
 这带来两类风险：功能上，上次的 `node_modules`、缓存可能让这次构建"假成功"或"假失败"；安全上，上次 job 落盘的临时 token、`.env` 可能被这次 job 误读。应对：workflow 开头显式清理工作目录，或改用 ARC 让 runner 用完即弃。
 
@@ -157,19 +116,7 @@ fork PR 携带的是外部贡献者的代码。如果它跑在你的 self-hosted
 
 runner 执行期间持续把日志分块上传，并周期性发心跳。你在 Actions 页面看到的"实时滚动日志"，就是这些日志块近实时呈现的结果。
 
-```mermaid
-sequenceDiagram
-    participant RN as runner
-    participant GH as 服务端
-    participant UI as 你的浏览器
-    loop 每个 step 执行中
-        RN->>GH: 上传日志块 + 心跳
-        GH->>UI: 推送增量日志（实时滚动）
-    end
-    RN->>GH: step 结束 → 上报该 step 的 outcome/conclusion
-    RN->>GH: job 结束 → 上报 job 结论 + outputs
-    GH->>GH: 日志落盘归档，进入保留期
-```
+![图 7-4](pic/ch07-runner-protocol/fig-04.png)
 
 几条事实：
 
@@ -194,15 +141,7 @@ sequenceDiagram
 
 ARC 是跑在 Kubernetes 上的官方控制器。它监听 GitHub 的 job 需求，按需拉起 Pod 作为 runner，job 结束就销毁 Pod。
 
-```mermaid
-flowchart LR
-    GH[GitHub job 队列] -->|有 job 待处理| ARC[ARC 控制器]
-    ARC -->|拉起| P1[runner Pod 1]
-    ARC -->|拉起| P2[runner Pod 2]
-    P1 & P2 -->|领 job 执行| GH
-    P1 -->|job 完成| DEL1[销毁 Pod]
-    P2 -->|job 完成| DEL2[销毁 Pod]
-```
+![图 7-5](pic/ch07-runner-protocol/fig-05.png)
 
 效果：每个 job 都是干净的新 Pod（解决残留问题），数量随负载自动伸缩（解决固定 runner 闲置或不够用），又在用户自己的 K8s 集群里（保留网络位置和硬件控制）。
 
@@ -215,8 +154,31 @@ ARC 是对"self-hosted 默认不弹性、不干净"这两个痛点的回应。�
 - ARC 需要 K8s 运维能力，不是开箱即用——小团队权衡投入产出。
 - 仍是 self-hosted，公开仓库 fork PR 的安全红线依然适用。详见篇 10。
 
+## 7.6 派发协议的实现机制解析
+
+7.2 从行为层讲了 runner 怎么注册、怎么长轮询领到 job。把视角切到"平台实现方"：服务端要怎么在大量在线 runner 和排队 job 之间，把每个 job 恰好交给一个合适的 runner、且只交一次？沿用两类区分——**可观测行为**指官方明确或沙箱可复现的事实，**实现取舍**指机制层面的设计选择，不代表 GitHub 内部就这么实现。执行侧有官方开源的 actions/runner 可参照，服务端派发逻辑属闭源，下面凡涉及服务端状态的都按机制设计陈述、不断言内部实现。
+
+![图 7-6](pic/ch07-runner-protocol/fig-06.png)
+
+读图指引：服务端维护四样状态——标签→空闲 runner 的匹配索引、每个 runner 的长轮询等待通道、每个已派发 job 的租约（含心跳续约）、派发前才铸造的一次性凭据包。一个 job 走"入队 → 原子领取建租约 → 带凭据包派发 → 心跳续约或超时回收 → 终态回传释放租约"，终态回到调度循环。
+
+**一、标签匹配是子集判定。** 可观测行为是标签的"与"匹配：runner 必须具备 `runs-on` 列出的全部标签才会被派到（7.2）。实现取舍是把它做成集合的子集判定——job 要的标签集是否被某个空闲 runner 的标签集包含。为了不每次线性扫全部 runner，可维护一个"标签 → 具备该标签的空闲 runner"的倒排索引，按 runner group 先分桶、再在桶内求交。
+
+**二、长轮询在服务端侧是一组等待通道。** runner 发起的长轮询请求被挂起、不立即返回（7.1.2）。实现取舍是给每个在线 runner 维护一个等待通道；当一个 job 入队、且其标签集匹配某些等待中的 runner 时，唤醒其中一个、把 job 交出去。多个 runner 等同一类标签时会有竞争——派给先被唤醒的一个、其余继续挂起即可，不需要额外协调协议。
+
+**三、领取必须原子，且用租约防重复派发。** 一个 job 只能被一个 runner 领走。实现取舍是把"领取"做成原子操作（队列弹出，或一次 compare-and-set），成功领取后 job 进入一个"租约"状态，绑定 runner 标识与一个到期时间。租约是防重复派发的关键：在租约有效期内，这个 job 对其他 runner 不可见。
+
+**四、心跳续约与超时回收。** 可观测行为是 runner 周期性发心跳、长时间不发会被判定掉线、job 可能被标记失败（7.4）。实现取舍是用心跳给租约续期：心跳到，续租；超时未续，后台扫描到过期租约就回收——可重试则退回队列另派一个 runner，否则置为失败（7.4 的"可能被标记失败"即此分支）。失败判定的确切超时窗口官方未公开，实现时这个窗口是一个需要在"容忍网络抖动"与"尽快释放卡死的 job"之间权衡的参数。
+
+**五、凭据包在派发前铸造、一次性下发。** 可观测行为是 GITHUB_TOKEN 一个 job 铸造一次、job 结束即失效，fork PR 场景 secrets 不下发（均见篇 10）。实现取舍是把铸造时机卡在"job 落到哪台机器、以什么身份运行都已确定之后"——也就是领取成功、租约建立的那一刻，才铸造 token、选定该 job 有权的 secrets，连同上下文快照一起打包交给 runner。这与 5.11 里"secrets 推迟到 runner 侧注入"是同一条红线的两端：编排期不碰 secrets，派发期才铸造下发；runner 执行中无法再向服务端追加权限。
+
+**六、回传闭环驱动调度推进。** runner 执行中流式回传日志、结束时回传实例终态与 outputs（7.4）。服务端收到终态后，一面释放该 runner 的租约、让它重新进入等待通道，一面把终态送回 6.8 的调度回灌入口，可能唤醒下游实例。派发层与调度层就靠"就绪实例下发、终态回传"这一对动作构成完整循环。
+
+**这一层要维护的状态归纳起来**：一个"标签 → 空闲 runner"的匹配索引、每个在线 runner 的长轮询等待通道、每个已派发 job 的租约（runner 标识 + 到期时间 + 心跳续约）、以及派发前才铸造的一次性凭据包。把"原子领取 + 租约"这一对守住，每个 job 才能恰好被执行一次；把"凭据派发期铸造"守住，信任边界就锁在了派发前那一刻。
+
 ## 本章要点收束
 
+- 派发层在实现上维护一个"标签→空闲 runner"匹配索引 ＋ 每 runner 的长轮询等待通道 ＋ 每个已派发 job 的原子领取与租约（心跳续约、超时回收）＋ 派发前才铸造的一次性凭据包；6.8 的就绪实例由此落到 runner（7.6）。
 - 派发是"拉"模型：runner 长轮询主动来要 job，服务端不主动推。根本原因是 self-hosted runner 在用户网络里，服务端连不进去。
 - 凭据包（GITHUB_TOKEN + 该 job 的 secrets）在派发时一次性下发，runner 执行中不能追加——信任决策锁在派发前。
 - 托管 runner 每 job 新机器、用完即弃；self-hosted 常驻、有残留问题，需用户清理或上 ARC。

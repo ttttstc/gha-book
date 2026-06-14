@@ -1,4 +1,4 @@
-# 篇 3（中）　过滤层：分支、标签、路径与定时
+# 篇　3（中）　过滤层：分支、标签、路径与定时
 
 > 本章承接上章的判定决策树（3.2）。事件通过 `on` 与 `types` 两关后进入过滤层——`branches`、`tags`、`paths` 三族过滤器与 `schedule` 定时订阅，决定"够格的事件这一次要不要被收窄掉"。小节编号延续篇 3 的 3.x。
 
@@ -134,7 +134,7 @@ on:
 
 ### 一、定义与语法
 
-paths / paths-ignore 按本次事件**变更的文件路径**过滤。两者不能同时用于同一事件；通配符仅 `*` 与 `**`（注意：**没有 `+` `?`**，与 branches 不同——这一差异是大量"为什么我的模式不工作"问题的来源）。
+paths / paths-ignore 按本次事件**变更的文件路径**过滤。两者不能同时用于同一事件；通配符与 branches/tags 用同一套——`*`、`**`、`+`、`?`、`!`（`*` 匹配任意字符但不含 `/`，`**` 匹配含 `/` 的任意字符；要字面匹配这些字符需用 `\` 转义）。
 
 ```yaml
 on:
@@ -168,18 +168,7 @@ paths 过滤分两层：判定规则与变更集计算。
 
 三点比较 vs 两点比较的视觉解释：
 
-```mermaid
-gitGraph
-    commit id: "base-1"
-    commit id: "base-2"
-    branch feature
-    commit id: "f-1"
-    commit id: "f-2"
-    checkout main
-    commit id: "base-3 别人合入"
-    checkout feature
-    commit id: "f-3 你的最新"
-```
+![图 3-4](pic/ch03b-branch-path-filter/fig-01.png)
 
 - **三点比较（PR 用）**：feature 的 f-3 vs **base-2**（feature 与 main 分叉处，即 merge-base）。度量"feature 这条线上自己改了什么"——f-1、f-2、f-3 这三个 commit 的总变化。"别人合入"的 base-3 不在变更集里。
 - **两点比较（推已有分支用）**：直接比较两个 SHA，例如向 main push 时比较 base-2 vs base-3。

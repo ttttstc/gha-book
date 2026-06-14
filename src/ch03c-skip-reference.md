@@ -1,6 +1,6 @@
-# 篇 3（下）　跳过机制、概念辨析与行为速查
+# 篇　3（下）　跳过机制、行为速查与触发实现链路
 
-> 本章收束篇 3。上章讲订阅层（`on`、`types`），中章讲过滤层（`branches`、`paths`、`tags`、`schedule`）；本章讲提交者主动跳过（`[skip ci]` 族）、几组易混淆概念的辨析，以及把全篇 3 浓缩成可直查的速查表。篇末的要点收束、高频疑问、范围外说明覆盖整个篇 3。
+> 本章收束篇 3。上章讲订阅层（`on`、`types`），中章讲过滤层（`branches`、`paths`、`tags`、`schedule`）；本章讲提交者主动跳过（`[skip ci]` 族）、几组易混淆概念的辨析、把全篇 3 浓缩成可直查的速查表，最后以 3.14 切换到平台实现方视角，给出 pull_request 与 pull_request_target 双路径的后台实现链路。篇末的要点收束、高频疑问、范围外说明覆盖整个篇 3。
 
 **本章核心问题**：**提交者如何对单次提交主动声明"这次不跑 CI"？处于某个具体事件时，又能消费哪些上下文字段、平台读哪份 yaml？**
 
@@ -38,7 +38,7 @@ push 的**头部提交（HEAD commit）**信息中含以下任一标记，触发
 
 **跳过判定在过滤器之前**（参见 3.2 决策树步骤三在步骤四之前）。即使 push 满足 branches 与 paths 全部条件，只要头部提交带 skip 标记，workflow 也不触发。
 
-**与 required check 的交互**。这是 skip 标记与过滤器跳过的本质区别：过滤器跳过留 Pending check 阻塞合并；skip 标记的提交，平台对其与 required check 的合并阻塞做了专门处理（详见官方 Skip workflow runs 与 Troubleshooting required status checks 文档）。换言之，skip 是"作者明确弃权"，平台尊重这一表态；过滤跳过则是配置层面的"我们决定这次不需要 CI"，平台不替这种间接弃权背书。
+**与 required check 的交互**。官方文档对此有明确说明：无论 workflow 是因 paths/branches 过滤被跳过，还是因提交信息携带 skip 标记被跳过，对应的 check 都停留在 **Pending** 状态——把这些 check 设为 required 的 PR 会被阻塞合并（来源：[Skip workflow runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs) 页面的 Note）。skip 标记并不享有 required check 的豁免。因此在启用了 required check 的分支上，`[skip ci]` 只适合不打算走 PR 合并、或该 check 未设 required 的提交；指望它绕过合并门禁是行不通的。
 
 ### 三、设计原因
 
@@ -73,23 +73,7 @@ pull_request 事件下：`GITHUB_REF = refs/pull/N/merge`，`GITHUB_SHA = 预合
 
 二者**事件触发条件、可用过滤器基本一致**，区别在执行上下文与权限：
 
-```mermaid
-flowchart LR
-    subgraph PR["pull_request"]
-        P1[读哪份 yaml：<br/>预合并树]
-        P2[默认 checkout：<br/>预合并提交]
-        P3[fork 来源时<br/>GITHUB_TOKEN：只读]
-        P4[fork 来源时<br/>secrets：不注入]
-    end
-    subgraph PRT["pull_request_target"]
-        T1[读哪份 yaml：<br/>base 默认分支]
-        T2[默认 checkout：<br/>base 默认分支代码]
-        T3[fork 来源时<br/>GITHUB_TOKEN：读写]
-        T4[fork 来源时<br/>secrets：注入]
-    end
-    PR -. 安全风险低 .-> SAFE[跑 CI 测试构建]
-    PRT -. 安全风险高 .-> RISK[label PR 评论 PR<br/>需谨慎防 pwn request]
-```
+![图 3-5](pic/ch03c-skip-reference/fig-01.png)
 
 详见篇 10 的 pull_request_target 与 pwn request 攻击面。
 
@@ -98,8 +82,8 @@ flowchart LR
 | 维度 | 过滤跳过 | skip 标记跳过 |
 |---|---|---|
 | 触发条件 | branches / paths / tags 模式不命中 | 提交信息含五种标记之一 |
-| 决策方 | workflow 配置 | 提交者本人 |
-| check 状态 | Pending | 平台对 required check 有专门豁免处理 |
+| 决策方 | workflow 配置（持续规则） | 提交者本人（单次提交） |
+| check 状态 | Pending，required 时阻塞合并 | 同样 Pending，required 时同样阻塞合并 |
 | 排查方式 | 看 workflow yaml 的 on 区域 | 看头部提交信息 |
 
 ## 3.11 各事件触发后可消费的 github 上下文字段
@@ -167,26 +151,139 @@ flowchart LR
 | workflow_dispatch | 所选 ref head | 所选 ref | — | — | — |
 | repository_dispatch | 默认分支 head | 默认分支 ref | — | — | — |
 | workflow_run | 默认分支 head | 默认分支 ref | —ⁱⁱ | — | — |
-| 评论类（issue_comment 等） | 默认分支 head | 默认分支 ref | —ⁱⁱⁱ | — | — |
+| `issue_comment` | 默认分支 head | 默认分支 ref | —ⁱⁱⁱ | — | — |
 
-ⁱ `head.sha`、`base.sha` 指 `github.event.pull_request.head.sha` / `base.sha`，仅 pull_request 族有值。ⁱⁱ workflow_run 下，上游处理的代码 SHA 在 `github.event.workflow_run.head_sha`。ⁱⁱⁱ 评论类事件 payload 仍下发 PR 的 head/base SHA，可显式取用（见 4.7）。
+ⁱ `head.sha`、`base.sha` 指 `github.event.pull_request.head.sha` / `base.sha`，仅 pull_request 族有值。ⁱⁱ workflow_run 下，上游处理的代码 SHA 在 `github.event.workflow_run.head_sha`。ⁱⁱⁱ issue_comment 的 payload 只含 PR 链接（无 head/base SHA），要 checkout PR 代码用 `refs/pull/N/head`（见 4.7）；pull_request_review / review_comment 读预合并 ref，归 pull_request 行。
 
 **要 checkout "PR 提议的代码本身"，用 `github.event.pull_request.head.sha`，而不是 `github.sha`（那是合并后的样子）。** 各 SHA / ref 的完整辨析见篇 14。
 
 ## 3.13 事件触发后关键行为速查总表
 
-| 事件 | yaml 来源 | GITHUB_REF | GITHUB_SHA | 可用过滤器 | 默认 activity types | 关键备注 |
-|---|---|---|---|---|---|---|
-| push（分支） | 推送后树 | refs/heads/分支 | after SHA | branches / branches-ignore / paths / paths-ignore | — | 多 commit 一次评估 |
-| push（tag） | tag 树 | refs/tags/标签 | tag 指向 SHA | tags / tags-ignore（paths 不评估） | — | 发布主通道 |
-| pull_request | 预合并树 | refs/pull/N/merge | 预合并 SHA | branches（=base 名）/ paths | opened / synchronize / reopened | 冲突时不触发；fork 来源 token 只读、无 secrets |
-| pull_request_target | base 默认分支树 | base 默认分支 ref | base 默认分支 head SHA | 同 pull_request | 同 pull_request | **fork 来源仍有 token 读写权与 secrets**——高危通道，详见篇 10 |
-| schedule | 默认分支树 | 默认分支 ref | 默认分支 head SHA | — | — | UTC 或指定 timezone；最短 5 分钟；非默认分支 cron 无效 |
-| workflow_dispatch | 所选 ref 的树 | 所选 ref | 所选 ref head SHA | — | — | 前提：workflow 文件须已在默认分支才能被识别；触发时可另选 ref，运行该 ref 上的版本 |
-| repository_dispatch | 默认分支树 | 默认分支 ref | 默认分支 head SHA | — | 自定义 event_type | 外部 API 触发，统一在默认分支语境 |
-| workflow_run | 默认分支树 | 默认分支 ref | 默认分支 head SHA | branches（指**上游 workflow 运行所在分支**）—— 本表中唯一过滤对象不是本事件 ref 的过滤器 | requested / in_progress / completed | 按上游 workflow 的 name 匹配 |
-| issue_comment | 默认分支树 | 默认分支 ref | 默认分支 head SHA | — | created / edited / deleted | 既覆盖 issue 评论也覆盖 PR 会话评论；用 `github.event.issue.pull_request` 是否存在区分 |
-| release | tag 树 | refs/tags/标签 | tag 指向 SHA | — | published 等 | 与 tag push 二选一作为发布入口 |
+来源与 REF / SHA：
+
+| 事件 | yaml 来源 | GITHUB_REF | GITHUB_SHA |
+|---|---|---|---|
+| push（分支） | 推送后树 | refs/heads/分支 | after SHA |
+| push（tag） | tag 树 | refs/tags/标签 | tag 指向 SHA |
+| pull_request | 预合并树 | refs/pull/N/merge | 预合并 SHA |
+| pull_request_target | base 默认分支树 | base 默认分支 ref | base 默认分支 head SHA |
+| schedule | 默认分支树 | 默认分支 ref | 默认分支 head SHA |
+| workflow_dispatch | 所选 ref 的树 | 所选 ref | 所选 ref head SHA |
+| repository_dispatch | 默认分支树 | 默认分支 ref | 默认分支 head SHA |
+| workflow_run | 默认分支树 | 默认分支 ref | 默认分支 head SHA |
+| issue_comment | 默认分支树 | 默认分支 ref | 默认分支 head SHA |
+| release | tag 树 | refs/tags/标签 | tag 指向 SHA |
+
+可用过滤器与默认 activity types：
+
+| 事件 | 可用过滤器 | 默认 activity types | 关键备注 |
+|---|---|---|---|
+| push（分支） | branches / branches-ignore / paths / paths-ignore | — | 多 commit 一次评估 |
+| push（tag） | tags / tags-ignore（paths 不评估） | — | 发布主通道 |
+| pull_request | branches（=base 名）/ paths | opened / synchronize / reopened | 冲突时不触发；fork 来源 token 只读、无 secrets |
+| pull_request_target | 同 pull_request | 同 pull_request | **fork 来源仍有 token 读写权与 secrets**——高危通道 |
+| schedule | — | — | UTC 或指定 timezone；最短 5 分钟；非默认分支 cron 无效 |
+| workflow_dispatch | — | — | 前提：workflow 文件须已在默认分支才能被识别；触发时可另选 ref，运行该 ref 上的版本 |
+| repository_dispatch | — | 自定义 event_type | 外部 API 触发，统一在默认分支语境 |
+| workflow_run | branches（指**上游 workflow 运行所在分支**）——唯一过滤对象不是本事件 ref 的过滤器 | requested | 按上游 workflow 的 name 匹配；可选 types 另有 `in_progress` 与 `completed` |
+| issue_comment | — | created / edited / deleted | 既覆盖 issue 评论也覆盖 PR 会话评论；用 `github.event.issue.pull_request` 是否存在区分 |
+| release | — | published 等 | 与 tag push 二选一作为发布入口 |
+
+## 3.14 后台实现链路：pull_request 与 pull_request_target 的双路径
+
+前面 13 节回答的是"作为用户怎么用"。本节切换视角，回答"作为平台实现方怎么做"——一次 PR 事件到达后，pull_request 与 pull_request_target 这两条触发路径在服务端如何并行处理、各自的安全闸落在哪几个动作上、要复刻这套语义必须守住哪些不变量。
+
+这一节是本书"对标设计自有流水线"读者的关键交付。3.10.2 那张对照表给的是"用户视角的区别"，本节把它升级为"实现视角的两条独立链路"，给出可直接据以复刻的流程骨架。
+
+### 3.14.1 核心不变量
+
+要在 fork PR 场景下既给特权又不被提权，整套实现围绕**一条不变量**展开，任何细节都不得违反：
+
+> **pull_request_target 工作流的"定义来源"与"默认 checkout 代码"必须 100% 来自受信任的默认分支；PR 与 fork 的任何内容都不得影响工作流的选取、触发器判定与初始 checkout。**
+
+只要这条守住，特权上下文就不会被不可信代码污染。本节后面的所有动作都是这一条的具体落实。
+
+### 3.14.2 两条独立触发路径
+
+同一次 PR 事件（opened / synchronize / labeled 等）到达平台后，pull_request 与 pull_request_target 两条路径**并行独立**判定，互不阻塞：
+
+| 路径 | YAML 来源 commit | 匹配触发器 | 运行上下文 |
+|---|---|---|---|
+| A. pull_request | 预合并提交（`refs/pull/N/merge`） | `on: pull_request` | 受限：fork 来源无 secrets、token 只读、checkout 预合并提交 |
+| B. pull_request_target | **默认分支 HEAD** | `on: pull_request_target` | 特权：全 secrets、token 读写、checkout 默认分支 |
+
+![图 3-6](pic/ch03c-skip-reference/fig-02.png)
+
+读图指引：两条路径**完全物理隔离**——来源 commit 不同、权限上下文不同、信任边界不同。物理隔离是整套安全模型的支点：fork 即便在 PR 里塞进 `on: pull_request_target` 声明，路径 B 也看不到——因为路径 B 只扫默认分支，merge commit 与 PR head 的改动在路径 B 的视野之外。
+
+### 3.14.3 路径 B 的主流程（六步）
+
+pull_request_target 路径的完整处理可拆为六步：
+
+![图 3-7](pic/ch03c-skip-reference/fig-03.png)
+
+读图指引：抓两个关键点——①整个流程**只在 STEP 2 读一次 YAML**，且只读默认分支；②STEP 4 注入 secrets 之前，**先校验来源 commit 确实是默认分支**（防御性断言）。这两个动作是核心不变量的落实。
+
+### 3.14.4 三道安全闸
+
+特权路径在派发前必须过三道闸，缺一不可：
+
+**闸一：base 必须是真实分支引用。** 历史上的真实漏洞：攻击者通过 API 把 PR 的 base 改成一个**裸 commit hash**（甚至是 fork 仓库里的 commit），绕过"base 可信"假设。要拒绝这种构造：base.ref 必须是仓库内**真实存在的分支名**；base.sha 必须是该分支可达历史中的 commit。本路径实际从默认分支读 YAML，已天然规避 base 篡改攻击，但仍应校验 base 防止事件其余字段被滥用。
+
+**闸二：事件 action 在白名单内。** 只对真正改变 PR 状态的 action 走特权路径。未声明 types 时，pull_request_target 仅在 opened / synchronize / reopened 触发——元数据噪声（如 labeled、edited）默认不触发。
+
+**闸三：来源锁定的防御性断言。** 派发前断言 YAML 来源 commit 等于默认分支 HEAD：`workflow_source_sha == default_branch_head`。这条断言是最后一道防线——宁可崩溃也不能带着错误来源派发特权任务。即使前面五步实现有 bug，这条断言也能阻止漏洞落地。
+
+### 3.14.5 触发器判定的两个易错点
+
+**易错点 1：branches 过滤评估的是 PR 的 base 分支名，但定义来源永远是默认分支。** 例：默认分支是 main，工作流里写 `pull_request_target.branches: [release/*]`。它的语义是"只对 base 指向 release/* 的 PR 生效"——但 YAML 仍只从 main 读取，不会去 release 分支读。两个概念别混。
+
+**易错点 2：paths 过滤的 diff 计算仍是三点比较 + 300 文件截断。** 虽然 pull_request_target 的执行上下文是默认分支，但 paths 过滤计算的还是 PR 自身的变更（head vs merge-base），上限同 3.7：1000 commits fail-open、300 文件截断。
+
+### 3.14.6 运行上下文与环境保护
+
+| 上下文变量 | pull_request_target 取值 | 对照 pull_request |
+|---|---|---|
+| `GITHUB_REF` | `refs/heads/<默认分支>` | `refs/pull/N/merge` |
+| `GITHUB_SHA` | 默认分支 HEAD SHA | 预合并提交 SHA |
+| `github.event.pull_request.head.*` | fork PR head（**仅元数据可读，不默认 checkout**） | 同左 |
+| `GITHUB_TOKEN` | 读写 | fork 来源时只读 |
+| `secrets` | 全量注入 | fork 来源时不注入 |
+
+**环境保护规则的评估基准**：与执行 ref 一致——pull_request_target 按**默认分支** ref 评估，pull_request / review / review_comment 按 `refs/pull/N/merge` 评估。这保证策略检查总是落在与执行权限一致的可信 ref 上。
+
+### 3.14.7 性能优化：默认分支无 PRT 时短路
+
+绝大多数仓库不使用 pull_request_target。可缓存"默认分支是否存在任何 pull_request_target 声明"这一布尔值，key 用**默认分支 SHA**（内容寻址，天然幂等，无需失效逻辑）：缓存命中且为 false 时本次事件完全跳过路径 B，只走路径 A。默认分支没动则缓存永久有效；前进一格自动失效（key 变了）。工作流解析 AST 同样可按 `(default_branch_sha, workflow_path)` 缓存。整个 STEP 2 全程 bare repo object 直读，无 checkout、无网络克隆，单次毫秒级。
+
+### 3.14.8 反向校验：要复现这套语义，下面这些行为必须成立
+
+把官方关键行为反过来写成验证用例——任一不通过都说明实现偏离了不变量：
+
+| # | 构造 | 应该发生 | 验证的不变量 |
+|---|---|---|---|
+| V1 | 默认分支无 PRT 工作流，PR 里新增 `on: pull_request_target` | 不触发 | fork 无法新增特权工作流 |
+| V2 | 默认分支有 PRT 工作流，PR 里改其内容加恶意命令 | 触发，跑默认分支原版，恶意命令不执行 | 来源锁定默认分支 |
+| V3 | fork PR + 默认分支有 PRT 工作流 | 触发且 secrets 正常注入 | PRT 对 fork 同样特权 |
+| V4 | PR 的 base 被改成裸 commit hash | 拒绝 / 不触发 | 闸一生效 |
+| V5 | PR base 指向 release/x（非默认分支） | 工作流仍从默认分支读取 | 来源是默认分支非 base |
+| V6 | merge commit 里塞 `on: pull_request_target` | 路径 B 看不到，不触发 | 路径隔离 |
+| V7 | 同一 PR 同时有 A、B 两类工作流 | 两类都跑，A 受限 / B 特权 | 双路径并行且权限隔离 |
+| V8 | 默认分支 YAML 单文件语法错误 | 仅跳过该文件，其余正常触发 | 容错解析 |
+
+V1、V2、V4、V6 是直接的提权红线——任一回归都意味着安全漏洞。
+
+### 3.14.9 设计原因
+
+**为什么是两条独立路径而非一条带条件分支？** 因为 A 与 B 的**信任边界本质不同**：A 的 YAML 含 PR 改动（不可信），B 的 YAML 纯默认分支（可信）。如果共用一条路径，意味着权限决断需要"按 YAML 内容选档"——但 YAML 内容的可信度恰恰是要判定的对象，这是循环依赖。两条独立路径把"可信源"和"不可信源"在物理层面分开，从根本上消除循环。
+
+**为什么 pull_request_target 锁默认分支而非 base 分支？** 因为 base 由 PR 创建者选择——如果以 base 为信任根，攻击者只需把 base 指向一个尚未修复同类漏洞的旧分支，就能在那个分支的 yaml 里执行。默认分支是仓库的唯一权威分支，把信任锚收窄到这一个 ref，维护者只要保住默认分支的 CI 配置安全就够了，不用清理每个旧分支。这条 2025-12-8 的收紧（见 10.4）正是这条逻辑的落实。
+
+### 3.14.10 关联与陷阱
+
+- 与 3.10.2 的对照表是同一组事实的"用户视角"，本节是"实现视角"。两者一致。
+- 与 10.4 的 pwn request 攻击链：那里讲"用户怎么避免漏洞"，这里讲"平台怎么从实现上阻断漏洞"。两个视角合起来覆盖完整的安全模型。
+- 与 2.3.1 的三档信任分类：路径 B 锁定默认分支，是"锁定默认分支档"的具体落实；路径 A 用预合并树，是"跟随触发代码档"的落实。
 
 ## 本章要点收束
 
@@ -195,6 +292,7 @@ flowchart LR
 - PR 的 branches 过滤匹配 base 分支名而非 head；按 head 分支区分行为应用 `github.head_ref` 在 job/step 级 if 实现。
 - paths 过滤的 PR diff 用三点比较（head vs merge-base）；超过 1000 commits 时 fail-open 放行，300 文件截断时 fail-closed 可能漏触发。
 - 被过滤器跳过的 workflow 留 Pending check，required 时阻塞 PR 合并；标准应对是配同名占位 workflow。
+- pull_request 与 pull_request_target 在服务端走**两条物理隔离的并行路径**：前者读预合并树、受限上下文，后者读默认分支、特权上下文。要复刻这套语义，必须守住"PRT 的定义来源与默认 checkout 100% 来自默认分支"这条不变量，并配齐三道安全闸（详见 3.14）。
 
 ## 高频疑问
 

@@ -1,4 +1,4 @@
-# 篇 3（上）　触发判定总流程：事件订阅与活动类型
+# 篇　3（上）　触发判定总流程：事件订阅与活动类型
 
 > 篇 3 内容较长，按判定链路拆为上、中、下三章，小节编号 3.x 在三章间连续不重置。上章讲判定骨架与"订阅层"（`on`、`types`）；中章讲"过滤层"（`branches`、`tags`、`paths`、`schedule`）；下章讲跳过机制、概念辨析与行为速查。三章可顺序读，也可按下方索引直接跳查。
 
@@ -50,32 +50,7 @@ Pull Request 是请求把一个分支（head 分支，可来自同仓或 fork）
 
 **预合并的触发时机**——下面这张时序图把 head 推进、base 推进、Update branch 三种情况下平台是否重算预合并讲清：
 
-```mermaid
-sequenceDiagram
-    participant U as PR 作者
-    participant B as base 分支 维护方
-    participant GH as GitHub
-    Note over GH: PR 打开时
-    U->>GH: 创建 PR（head→base）
-    GH->>GH: 试合并 head+base → 生成 refs/pull/N/merge
-    GH->>GH: 触发 pull_request.opened，跑 workflow（基于 merge ref）
-
-    Note over U,GH: 情形一：head 分支推进
-    U->>GH: 向 head 分支 push
-    GH->>GH: 重算预合并 → 更新 refs/pull/N/merge
-    GH->>GH: 触发 pull_request.synchronize，重跑 workflow
-
-    Note over B,GH: 情形二：base 分支推进
-    B->>GH: 向 base 分支 push（与本 PR 无关的提交）
-    GH-->>GH: **不重算**预合并，refs/pull/N/merge 不变
-    GH-->>GH: **不触发**任何 pull_request 活动
-    Note right of GH: PR 上 CI 不会自动重跑<br/>UI 可能提示 "base 已更新"
-
-    Note over U,GH: 情形三：手动更新 base
-    U->>GH: 点击 "Update branch" 按钮
-    GH->>GH: 把 base 合入 head（产生 head 上一个新 commit）
-    GH->>GH: 触发 synchronize → 重算预合并、重跑 workflow
-```
+![图 3-1](pic/ch03a-trigger-decision/fig-01.png)
 
 这张图带来两个研发场景中频繁遇到的直接后果：
 
@@ -96,35 +71,13 @@ sequenceDiagram
 
 ### 3.1.7 概念关系图
 
-```mermaid
-flowchart LR
-    EV[事件 push / PR / tag / 评论 / 定时...] -->|平台分发| PL[event payload<br/>含 ref、SHA、触发者、activity type]
-    PL --> ON["workflow 的 on: 配置<br/>（本章主角）"]
-    ON -->|判定通过| RUN[创建 workflow run]
-    RUN --> CK[在 PR 或 commit 上生成 check]
-    PR[Pull Request] -->|平台试合并| MR["refs/pull/N/merge<br/>预合并提交"]
-    MR -.pull_request 事件基于此运行.-> RUN
-```
+![图 3-2](pic/ch03a-trigger-decision/fig-02.png)
 
 ## 3.2 基础执行链路：判定决策树
 
 一个事件从发生到产生 run，完整判定链如下。3.3 至 3.9 各定义条目对应这条链上不同关卡的详解。
 
-```mermaid
-flowchart TD
-    A[事件发生] --> B["平台按事件类型确定<br/>定义来源 ref（详见篇 2），<br/>读取该树下 .github/workflows/ 的所有 yaml"]
-    B --> C{"步骤一：on: 是否含此事件类型？（3.3）"}
-    C -- 否 --> X[不触发；无任何痕迹]
-    C -- 是 --> D{"步骤二：types 是否命中？（3.4）<br/>未写 types 时使用默认集合"}
-    D -- 否 --> X
-    D -- 是 --> E{"步骤三：提交信息是否含 skip 标记？（3.9）<br/>仅 push / pull_request 评估此步"}
-    E -- 是 --> Y[跳过；与过滤器跳过的 check 行为不同]
-    E -- 否 --> F{"步骤四：branches / tags 过滤是否通过？（3.5 / 3.6）<br/>PR 的 branches 比对 base 分支名"}
-    F -- 否 --> Z["跳过；相关 check 留 Pending 状态<br/>若为 required 会阻塞 PR 合并"]
-    F -- 是 --> G{"步骤五：paths 过滤是否通过？（3.7）<br/>对 diff 出的变更文件集判定"}
-    G -- 否 --> Z
-    G -- 是 --> R[创建 workflow run]
-```
+![图 3-3](pic/ch03a-trigger-decision/fig-03.png)
 
 读这条链路要抓两个要点：
 
@@ -215,12 +168,12 @@ on:
 | `reopened` | 关闭后重开 | head/base 当前 SHA | 默认集合 |
 | `synchronize` | head 分支收到新 push | `before` 与 `after`：head 推进前后的 SHA | 默认集合；**预合并在此时重算**（见 3.1.4） |
 | `edited` | 标题、描述或 base 分支被改 | `changes` 字段说明改了什么 | 改 base 引起预合并重算；UI 上选错 base 修正后依赖此活动重触发 |
-| `closed` | PR 被关闭（含合并） | — | 判"真合并"用 `github.event.pull_request.merged == true`；仅看 closed 区分不出合并与放弃 |
-| `labeled` / `unlabeled` | 加/去标签 | — | 用于 ChatOps 模式（加 deploy 标签触发部署） |
-| `ready_for_review` | 草稿转可评审 | — | 配合"草稿 PR 不跑 CI"模式 |
-| `converted_to_draft` | 可评审转回草稿 | — | 同上 |
-| `assigned` / `unassigned` | 指派变更 | — | 元数据驱动场景使用 |
-| `review_requested` / `review_request_removed` | 评审请求变更 | — | 同上 |
+| `closed` | PR 被关闭（含合并） | `pull_request.merged`（true/false） | 判"真合并"用 `github.event.pull_request.merged == true`；仅看 closed 区分不出合并与放弃 |
+| `labeled` / `unlabeled` | 加/去标签 | `label.name`、`label.color` | 用于 ChatOps 模式（加 deploy 标签触发部署） |
+| `ready_for_review` | 草稿转可评审 | `pull_request.draft`（此时为 false） | 配合"草稿 PR 不跑 CI"模式 |
+| `converted_to_draft` | 可评审转回草稿 | `pull_request.draft`（此时为 true） | 同上 |
+| `assigned` / `unassigned` | 指派变更 | `assignee.login` | 元数据驱动场景使用 |
+| `review_requested` / `review_request_removed` | 评审请求变更 | `requested_reviewer.login` | 同上 |
 
 **没有专门的"merged"活动**。`pull_request` 事件下不存在 merged 类型——合并仅以 `closed` 活动出现，必须通过 payload 的 `pull_request.merged` 字段区分。官方推荐的标准写法：
 

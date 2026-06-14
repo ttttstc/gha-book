@@ -1,4 +1,4 @@
-# 篇 6　Job 编排与调度
+# 篇　6　Job 编排与调度
 
 **本章核心问题**：**一个 run 里有多个 job，谁先跑谁后跑、谁跟谁并行、一个失败了其余怎么办——这套调度是按什么规则展开的？**
 
@@ -38,18 +38,7 @@ environment 是平台层面的一个命名环境（如 production、staging）�
 
 ### 6.1.5 概念关系图
 
-```mermaid
-flowchart TB
-    RUN[workflow run] --> DAG["job DAG（needs 构成）"]
-    DAG --> J1[job A]
-    DAG --> J2[job B]
-    J1 -->|matrix 展开| M["A 的多个实例<br/>A(linux,18) A(linux,20)<br/>A(win,18) A(win,20)"]
-    J2 -->|environment| ENV[受保护环境<br/>可能进入 waiting 等审批]
-    M -->|runs-on 匹配| R1[runner]
-    ENV -->|审批通过后 runs-on 匹配| R2[runner]
-    CONC[concurrency 组] -.约束.-> RUN
-    CONC -.约束.-> J1
-```
+![图 6-1](pic/ch06-job-orchestration/fig-01.png)
 
 读图指引：一个 run 进来，先按 needs 摊成一张 job 依赖图（DAG）；图上的 job 各自可能再经 matrix 展成多个实例、或经 environment 进入等待；最后每个实例靠 runs-on 匹配到一台 runner。concurrency 是悬在外面的一道闸，约束整个 run 或单个 job。本章就沿这条线逐个拆。
 
@@ -80,15 +69,7 @@ jobs:
 
 没有 needs 关系的 job **默认全部并行**。声明 needs 后，下游 job 必须等全部上游进入完成状态、且结论都是成功，才会开始。
 
-```mermaid
-flowchart LR
-    B[build] --> T[test]
-    B --> L[lint]
-    T --> D[deploy]
-    L --> D
-    style B fill:#e8f5e9
-    style D fill:#ffebee
-```
+![图 6-2](pic/ch06-job-orchestration/fig-02.png)
 
 上图：build 先跑；build 成功后 test 和 lint 并行；两者都成功后 deploy 才跑。这就是拓扑推进——平台不断寻找"所有上游已成功"的 job 放行。
 
@@ -163,17 +144,7 @@ jobs:
 
 **笛卡尔积展开**。上例 os(2) × node(2) = 4 个组合，减去 exclude 一个、加上 include 一个，最终 4 个 job 实例并行跑。**矩阵最多生成 256 个 job 实例**——超过会报错。
 
-```mermaid
-flowchart TB
-    DEF["matrix:<br/>os: [ubuntu, windows]<br/>node: [18, 20]"] --> EXP[笛卡尔积展开]
-    EXP --> C1["ubuntu, 18"]
-    EXP --> C2["ubuntu, 20"]
-    EXP --> C3["windows, 18"]
-    EXP --> C4["windows, 20"]
-    C3 -.exclude 删除.-> X[✗]
-    EXP --> ADD["include 追加：ubuntu, 22, experimental"]
-    C1 & C2 & C4 & ADD --> RUN[各成一个独立 job 实例并行]
-```
+![图 6-3](pic/ch06-job-orchestration/fig-03.png)
 
 **每个组合是一个完全独立的 job**——独立机器、独立环境，互不共享。matrix 不是"一个 job 跑多次"，是"展开成多个 job"。
 
@@ -219,17 +190,7 @@ strategy:
 
 **fail-fast 默认 true**。任一 matrix 实例失败，GitHub 立即取消同组中所有进行中和排队中的实例。设为 false，则某个实例失败不影响其他，全组各自跑完——调试时常设 false 以一次看清所有失败原因。
 
-```mermaid
-flowchart TB
-    subgraph FT["fail-fast: true（默认）"]
-        A1[组合1 ✗失败] -->|立即取消| A2[组合2 进行中→取消]
-        A1 -->|立即取消| A3[组合3 排队→取消]
-    end
-    subgraph FF["fail-fast: false"]
-        B1[组合1 ✗失败] -.不影响.-> B2[组合2 跑完]
-        B1 -.不影响.-> B3[组合3 跑完]
-    end
-```
+![图 6-4](pic/ch06-job-orchestration/fig-04.png)
 
 **max-parallel 限制同时并发数**。不设时平台尽可能多地并行（受账户并发上限约束）。设为 2，则无论矩阵展开多少实例，同一时刻最多 2 个在跑，跑完一个补一个。用于 runner 资源有限、或下游服务有速率限制的场景。
 
@@ -279,24 +240,14 @@ jobs:
 
 同一并发组同一时刻只允许一个 run/job 进行。新成员到来时的行为由 `cancel-in-progress` 决定：
 
-```mermaid
-flowchart TD
-    NEW[新 run 进入并发组] --> Q{组内有进行中的?}
-    Q -- 没有 --> GO[直接开跑]
-    Q -- 有 --> C{cancel-in-progress?}
-    C -- "true" --> CANCEL[取消进行中的<br/>新的接替]
-    C -- "false 默认" --> WAIT[新的排队 pending]
-    WAIT --> R{又来一个新的?}
-    R -- 是 --> REPLACE[默认取消正在排队的那个<br/>最新的占据排队位]
-```
+![图 6-5](pic/ch06-job-orchestration/fig-05.png)
 
 几条确定行为：
 
 - **默认 cancel-in-progress 为 false**：组内有进行中的，新来的排队（pending）。
-- **排队位只留最新**：组内已有一个在排队，又来一个新的，默认把正在排队的那个取消、新的占据排队位——同组里"进行中 1 个 + 排队 1 个"是稳态。
+- **排队位只留最新**：组内已有一个在排队、又来一个新的，平台默认把正在排队的那个取消、新的占据排队位——同组里"进行中 1 个 + 排队 1 个"是默认稳态。
 - **组名大小写不敏感**：`prod` 和 `Prod` 是同一组。
 - **FIFO 但不保证**：同组按"开始等待的时间"先进先出处理，但由于实际开始时间有抖动，顺序不保证严格。
-- **`queue: max` 与 `cancel-in-progress: true` 互斥**：同时写会校验报错。
 
 **cancel-in-progress: true 的典型用途**：PR 上连续 push，旧的 CI 立即取消、只跑最新提交——省算力、出结果快。
 
@@ -351,23 +302,7 @@ jobs:
 
 job 声明 environment 后，进入执行前先过该环境的保护规则。如果配了必需审批人，job 会停在 **waiting** 状态等人点批准——这正是篇 1 状态机里 waiting 的来源。
 
-```mermaid
-sequenceDiagram
-    participant GH as GitHub 服务端
-    participant A as 审批人
-    participant RN as Runner
-    GH->>GH: deploy job 就绪，声明 environment: production
-    GH->>GH: 检查保护规则：需要审批
-    Note over GH: job 进入 waiting 状态
-    GH->>A: 通知待审批
-    alt 批准
-        A->>GH: 点击 Approve
-        GH->>RN: 派发 job 执行
-    else 拒绝 / 超时
-        A->>GH: Reject（或等待超时）
-        GH->>GH: job 结束，conclusion = cancelled
-    end
-```
+![图 6-6](pic/ch06-job-orchestration/fig-06.png)
 
 几条要点：
 
@@ -420,19 +355,7 @@ jobs:
 
 runs-on 在编排期求值（所以不能用 secrets，可用 matrix），结果是一组标签。平台据此匹配 runner：
 
-```mermaid
-sequenceDiagram
-    participant GH as 服务端
-    participant Pool as runner 池
-    participant RN as 匹配上的 runner
-    GH->>GH: 编排期求值 runs-on → 得到标签集
-    GH->>Pool: job 入队，标注所需标签
-    loop runner 长轮询
-        RN->>Pool: 我是 [self-hosted,linux,x64]，有活吗
-        Pool->>RN: 有匹配标签的 job，拿去
-    end
-    RN->>GH: 领取 job，开始执行
-```
+![图 6-7](pic/ch06-job-orchestration/fig-07.png)
 
 - **托管 runner**：写 `ubuntu-latest`、`windows-latest`、`macos-latest` 等，平台分配全新虚拟机，用完销毁。
 - **self-hosted**：写一组标签，平台把 job 派给标签全部匹配的空闲 runner（标签是"与"关系，runner 必须具备所有列出的标签）。
@@ -457,8 +380,37 @@ runner 用"标签匹配 + 长轮询拉取"而非"服务端推送"，是因为 se
 - 标签写太细导致无 runner 匹配 → job 永久排队。检查 self-hosted runner 是否在线且标签齐全。
 - self-hosted runner 的安全隐患见篇 1 的 1.5 与篇 10——不要用于公开仓库 fork PR。
 
+## 6.8 调度循环的实现机制解析
+
+前面 6.2 到 6.7 是从"配置者"角度逐个看 needs、matrix、concurrency、environment、runs-on。把视角切到"平台实现方"，这些定义在服务端汇成同一件事：一个不断推进的调度循环——找出此刻能跑的 job，放它们过闸，等它们回结论，再推进下一批。下面区分两类信息：**可观测行为**指官方明确或沙箱可复现的事实，**实现取舍**指机制层面的设计选择，不代表 GitHub 内部就这么实现。
+
+![图 6-8](pic/ch06-job-orchestration/fig-08.png)
+
+读图指引：调度循环是一进一出——左边"就绪集"收纳上游计数归零的 job 实例，依次过 concurrency 槽位、environment 门禁、账户并发三道闸才派发；右边实例回传终态后回灌（成功递减下游计数、失败按 if 传播、matrix 按 fail-fast），驱动下一轮，直到所有实例进终态。
+
+**一、调度的基本单位是 job 实例，不是 job 定义。** run 一创建，服务端就把 `jobs` 解析成一张 DAG，并在此刻把 matrix 静态展开成实例。展开时机是可观测的：matrix 的 job 名（形如 `test (ubuntu-latest, 18)`）在 run 刚创建、还没有任何 runner 参与时就全部出现在 UI 上，说明笛卡尔积、exclude、include 的计算发生在编排期、派发之前（呼应 6.3 与 5.11 的编排期求值器）。实现上据此把调度的最小单位定为"job 实例"——6.3 里 matrix 单次最多 256 个实例，约束的正是这一步展开出的节点数。
+
+**二、推进规则：维护每个实例的"未满足上游计数"。** 一个实例可以开跑，当且仅当它的所有上游都已进入终态、且结论满足放行条件（默认 `success()`，或被 `if` 改写）。可观测行为是：无依赖的 job 默认全并行、上游失败时下游默认 skipped。实现取舍是给每个实例记一个"还差几个上游"的计数，某个上游一进终态就递减它所有下游的计数，减到零的实例进入"就绪集"。这是拓扑推进的增量写法——不必每轮重扫全图，只在状态变化的边上更新。
+
+**三、就绪不等于放行：三道编排期闸。** 进了就绪集的实例还要依次过三道准入判定，全过才真正派发：
+
+- **concurrency 槽位**：实例所属并发组有没有空位。
+- **environment 门禁**：声明了 environment 且配了审批的，实例转入 waiting 等人点批准（这正是篇 1 状态机里 waiting 的来源）。
+- **账户并发上限**：账户此刻在跑的 job 数没有撞顶，撞顶则继续 queued 等额度。
+
+实现上每道闸是一个独立的准入函数，任一不过，实例就停在对应的等待态（queued / waiting），而不是占着机器空等——可观测的旁证是不满足 job 级 `if` 的实例直接 skipped、从不分配 runner。
+
+**四、concurrency 槽位的状态模型。** 可观测行为（6.5）：一个并发组里稳态是"进行中 1 个 + 排队 1 个"，再来新的会取代正在排队的那个，组名大小写不敏感。实现取舍是给每个并发组维护一个极小的状态：一个"持有者"槽位加默认一个"候补"槽位（`queue: max` 时候补位可达 100），组名先规范化成小写再做键。新实例进组时，`cancel-in-progress` 决定它是挤掉持有者（true）还是去占候补位、把旧候补顶掉（false）。
+
+**五、终态回灌驱动下一轮。** 实例进入终态时，回灌更新整张图：成功就递减下游计数（可能让新实例就绪），失败就按各下游的 `if` 决定 skip 还是照跑，matrix 组内失败则按 `fail-fast` 决定是否取消同组其余实例（6.4）。一次回灌可能同时唤醒一批就绪实例、又取消另一批——调度循环就是"放行就绪、等待回灌、再放行"的反复，直到所有实例进入终态，run 才汇总出总结论。
+
+**六、与派发层的交接。** 过了三道闸的实例，其 runs-on 已在编排期求值成一组标签，连同上下文快照与凭据包交给派发层；job 落到哪台 runner、怎么领取，是篇 7 的主题（实现见 7.6）。runner 回传的实例终态，又回到本节第五点的回灌入口，形成闭环。
+
+**这一层要维护的状态归纳起来**：一张已静态展开 matrix 的 job 实例 DAG、每个实例的未满足上游计数与当前状态、每个并发组的"持有 + 候补"槽位、environment 的等待集、账户并发计数。守住"就绪判定"与"终态回灌"这一进一出两个入口，整个调度循环就是确定的。
+
 ## 本章要点收束
 
+- 调度层在实现上维护一张已展开 matrix 的 job 实例 DAG ＋ 每实例的"未满足上游计数" ＋ 每并发组的"持有+候补"槽位 ＋ environment 等待集，循环放行就绪实例、回灌终态推进下一批（6.8）。
 - 无 needs 的 job 默认全并行；needs 构成 DAG，平台按拓扑顺序推进。上游失败默认跳过下游，`if: always()` 等状态函数可改写。
 - needs 同时是执行依赖和数据依赖——下游靠它定顺序、也靠它读 `needs.<job>.outputs`。
 - matrix 笛卡尔积展开，最多 256 个实例；每个组合是完全独立的 job。include/exclude 顺序是"先排除后包含"。

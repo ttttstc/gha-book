@@ -1,4 +1,4 @@
-# GitHub Actions 是如何运转的：编排、执行与信任 · 目录
+# GitHub Actions 运行机制蓝皮书：编排、执行与信任 · 目录
 
 [封面](title.md)
 
@@ -13,7 +13,7 @@
 - [篇 2　事件接收与 workflow 发现](ch02-event-discovery.md)
 - [篇 3（上）　触发判定总流程：事件订阅与活动类型](ch03a-trigger-decision.md)
 - [篇 3（中）　过滤层：分支、标签、路径与定时](ch03b-branch-path-filter.md)
-- [篇 3（下）　跳过机制、概念辨析与行为速查](ch03c-skip-reference.md)
+- [篇 3（下）　跳过机制、行为速查与触发实现链路](ch03c-skip-reference.md)
 - [篇 4　特殊触发通道](ch04-special-triggers.md)
 
 ### 卷二　调度与执行链路
@@ -36,8 +36,9 @@
 
 ## 第二部分　工程案例模板库
 - [案例库卷首：多维索引](cases-index.md)
-- [C1–C4　CI 基础 / 缓存提速 / 制品发布 / 多环境部署](cases-c1-c4.md)
-- [C5–C8　安全配置 / 可重用治理 / 定时运维 / 监控排错](cases-c5-c8.md)
+- [C1–C2　CI 基础 / 缓存与提速](cases-c1-c2.md)
+- [C3–C4　制品发布与版本管理 / 多环境渐进部署](cases-c3-c4.md)
+- [C5–C10　安全 / 可重用与组织级治理 / 定时运维 / 监控排错](cases-c5-c10.md)
 
 ## 附录
 - [附录 A / C / D / E / F](appendix.md)

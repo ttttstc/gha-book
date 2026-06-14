@@ -1,4 +1,4 @@
-# 篇 8　Step 执行与失败/重试语义
+# 篇　8　Step 执行与失败/重试语义
 
 **本章核心问题**：**一个 step 失败了，后面的 step 还跑不跑？整个 job 算失败吗？重跑的时候，跑的是当时那份代码还是最新代码？**
 
@@ -45,37 +45,17 @@ action 是可复用的执行单元，有三种实现：JavaScript action（Node 
 
 ### 8.1.5 概念关系图
 
-```mermaid
-flowchart TB
-    JOB[job] --> S1[step 1: uses action]
-    JOB --> S2[step 2: run 脚本]
-    JOB --> S3[step 3: uses action]
-    S2 -->|退出码| EC{0?}
-    EC -->|是| OK[step 成功]
-    EC -->|非0| F{continue-on-error?}
-    F -->|false 默认| STOP[job 失败，后续 step 默认跳过]
-    F -->|true| CONT[conclusion 改写为 success，继续]
-```
+![图 8-1](pic/ch08-step-execution/fig-01.png)
 
-读图指引：一个 step 跑完先看退出码，0 就成功；非 0 才看 continue-on-error——没设就让 job 失败、后续 step 默认跳过，设了就把结果改写成 success 接着走。这条"退出码 → continue-on-error"的主干，8.3 会细化成完整的真值表和决策树。
+读图指引：一个 step 跑完先看退出码，0 就成功；非 0 才看 continue-on-error——没设就让 job 失败、后续 step 默认跳过，设了就把结果改写成 success 接着走。这条"退出码 → continue-on-error"的主干，后面会细化成完整的真值表和决策树。
 
 ### 8.1.6 step 的四类执行路径
 
 step 按"是 run 还是 uses 哪种 action"走四条不同的执行路径，但最终都收敛到同一个 conclusion：
 
-```mermaid
-flowchart TD
-    STEP{step 类型判定} -->|run| RUN["shell 进程执行脚本<br/>→ 进程退出码"]
-    STEP -->|"uses: JS action"| JS["runner 上 Node 直接执行<br/>→ 进程退出码"]
-    STEP -->|"uses: Docker action"| DK["拉镜像 → 容器内执行<br/>→ 容器退出码"]
-    STEP -->|"uses: composite"| CP["展开为多个子 step<br/>→ 串联各子 step 结果"]
-    RUN --> CONC["应用 continue-on-error / if<br/>得到 step conclusion"]
-    JS --> CONC
-    DK --> CONC
-    CP --> CONC
-```
+![图 8-2](pic/ch08-step-execution/fig-02.png)
 
-读图指引：抓两点——①四条路径的差别只在"由谁执行、看谁的退出码"（shell 进程、Node、容器、子 step 串联），run 与 JS/Docker action 最终都归结为一个退出码；②无论走哪条路径，结果都汇入同一套失败语义（8.3 的 continue-on-error 与 if）。三种 action 类型的加载细节见 8.6。
+读图指引：抓两点——①四条路径的差别只在"由谁执行、看谁的退出码"（shell 进程、Node、容器、子 step 串联），run 与 JS/Docker action 最终都归结为一个退出码；②无论走哪条路径，结果都汇入同一套失败语义（continue-on-error 与 if）。
 
 ## 8.2 step 的执行：顺序、shell、退出码
 
@@ -102,7 +82,7 @@ steps:
 
 `run` step 的成败看 shell 进程退出码：0 成功，非 0 失败。一个 step 失败后，**默认中止整个 job 的后续 step**——它们不会跑，job 结论为 failure。
 
-bash 的一个细节：GitHub 默认给 `run` 的 bash 加了 `set -e`（遇错即停）和管道失败检测等选项，所以脚本里任意一条命令失败，整个 step 就失败——不需要自己在脚本末尾检查。
+bash 的一个细节要分两种情况：不写 `shell:` 时，Linux/macOS 的默认调用是 `bash -e {0}`——自带遇错即停，脚本里任意一条命令失败整个 step 就失败；显式写 `shell: bash` 时，调用变为 `bash --noprofile --norc -eo pipefail {0}`——在遇错即停之外**额外开启 pipefail**（管道中任一环节失败即整体失败）。换言之，管道失败检测只在显式声明 `shell: bash` 时才有，依赖它的脚本要把 shell 写出来。来源：[Workflow syntax § defaults.run.shell](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#defaultsrunshell)。
 
 ### 三、设计原因
 
@@ -165,17 +145,7 @@ steps:
 
 同一套逻辑用决策树看更直观——从 step 退出码出发，走到"后续 step 跑不跑"：
 
-```mermaid
-flowchart TD
-    EXIT{step 退出码} -->|0 成功| SUCC["conclusion = success"]
-    EXIT -->|非 0 失败| COE{continue-on-error?}
-    COE -->|true| REWRITE["conclusion 改写为 success"]
-    COE -->|false 默认| FAIL["conclusion = failure"]
-    SUCC --> NEXT["后续默认 step（if: success）继续跑"]
-    REWRITE --> NEXT
-    FAIL --> SKIP["后续默认 step 跳过"]
-    FAIL --> ALW["if: always() / failure() 的 step 仍跑"]
-```
+![图 8-3](pic/ch08-step-execution/fig-03.png)
 
 读图指引：顺着退出码往下走——只有"失败且未设 continue-on-error"这一条路径会让后续默认 step 跳过；continue-on-error 把 failure 改写成 success，等于把这条路径接回主干；而 `if: always()` 始终在右下那条独立分支上，不受前面任何判定影响。
 
@@ -236,25 +206,14 @@ jobs:
 
 这是重试最反直觉、也最重要的一条：
 
-```mermaid
-sequenceDiagram
-    participant E as 原始事件（commit A）
-    participant R1 as 首次运行
-    participant R2 as 重跑
-    E->>R1: 触发，GITHUB_SHA = A
-    Note over R1: 失败
-    Note over R2: 几天后点 Re-run
-    R2->>R2: 仍用 GITHUB_SHA = A、GITHUB_REF = 原始 ref
-    Note over R2: 即使分支已经前进到 commit C，<br/>重跑的也是 A，不是 C
-```
+![图 8-4](pic/ch08-step-execution/fig-04.png)
 
 确切行为，全部出自官方文档：
 
 - **重跑使用原始事件的 `GITHUB_SHA` 和 `GITHUB_REF`**——分支后来推进了也没用，重跑的还是当时那个 commit。
 - **重跑使用最初触发者的权限**，不是点重跑那个人的权限。
 - **重跑有时限**：初次运行后 30 天内可重跑；日志过保留期后不能再重跑。
-- **一个 run 最多重跑 50 次**（含全量重跑和子集重跑）。
-- 重跑时之前通过的部署保护规则（environment 审批）自动视为通过，不用再批一次。
+- **重跑次数有上限**：一次 run 最多重跑 50 次（全量重跑与子集重跑合计）。
 
 ### 三、设计原因
 
@@ -295,10 +254,7 @@ steps:
 
 JavaScript 与 Docker action 可声明三个阶段：`pre`（job 内所有 step 开始前）、`main`（轮到这个 step 时）、`post`（job 内所有 step 结束后，逆序执行）。
 
-```mermaid
-flowchart LR
-    PRE["所有 action 的 pre<br/>（按声明顺序）"] --> S1[step1 main] --> S2[step2 main] --> S3[step3 main] --> POST["所有 action 的 post<br/>（逆序）"]
-```
+![图 8-5](pic/ch08-step-execution/fig-05.png)
 
 最典型的例子是 `actions/checkout` 和缓存类 action：pre 阶段做准备，main 阶段干主活，post 阶段做清理或保存缓存。post 逆序执行，保证"先准备的后清理"——和资源获取/释放的栈式语义一致。
 
