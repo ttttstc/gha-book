@@ -1,4 +1,4 @@
-# 篇 5　Run 初始化、作用域与上下文体系
+# 篇　5　Run 初始化、作用域与上下文体系
 
 **本章核心问题**：**为什么 `secrets` 能写进 step 的 env，却不能写进 `runs-on`？**
 
@@ -156,9 +156,9 @@ github 上下文在每个事件下都全量就绪，但**字段取值随事件�
 | 事件 | github.ref | github.sha | 说明 |
 |---|---|---|---|
 | push | refs/heads/分支 | 推送后 commit | |
-| pull_request | refs/pull/N/merge | 预合并提交 | head/base 经 github.event.pull_request.head.sha / base.sha 取 |
+| pull_request（含 review / review_comment 同族） | refs/pull/N/merge | 预合并提交 | head/base 经 github.event.pull_request.head.sha / base.sha 取 |
 | pull_request_target | 默认分支 | 默认分支 head | |
-| schedule / 评论类 / workflow_run / repository_dispatch | 默认分支 | 默认分支 head | |
+| schedule / issue_comment / workflow_run / repository_dispatch | 默认分支 | 默认分支 head | issue_comment 才读默认分支；review / review_comment 属上一行 PR 族 |
 | workflow_dispatch | 所选 ref | 所选 ref head | |
 | tag push / release | refs/tags/标签 | tag 指向 commit | |
 | workflow_call 内 | **caller 的取值** | **caller 的取值** | 被调方自身的 ref 要经 github.workflow_ref / workflow_sha 取（详见篇 11） |
