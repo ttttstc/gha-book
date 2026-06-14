@@ -417,7 +417,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.issue.pull_request.head.sha || github.sha }}
+          ref: refs/pull/${{ github.event.issue.number }}/head
       - run: ./deploy.sh
 ```
 
@@ -425,7 +425,7 @@ jobs:
 
 - `issue_comment` 事件覆盖 issue 和 PR 上的评论（PR 在 API 上算一种 issue），所以先用 `github.event.issue.pull_request != null` 判断"这条评论是发在 PR 上的吗"，再用 `github.event.comment.body == '/deploy'` 匹配命令（原理见 4.7）。
 - `if` 里的权限校验是整个案例的命门：`contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)` 只放行仓库 owner / 成员 / 协作者——评论者可能是任何路人，不校验就等于把部署按钮交给所有人。
-- 评论类事件运行在默认分支上下文、锁默认分支的定义（见 4.7），所以要部署 PR 的代码得显式 `checkout` 它的 `head.sha`；`environment: production` 再叠一道审批兜底——命令校验 + 环境审批双保险，是高危操作该有的配置。
+- issue_comment 运行在默认分支上下文、锁默认分支的定义（见 4.7），且 payload 不含 head SHA，所以要部署 PR 的代码得用 PR 号取 `refs/pull/N/head` 显式 `checkout`；`environment: production` 再叠一道审批兜底——命令校验 + 环境审批双保险，是高危操作该有的配置。
 
 **优秀实践与反模式**：
 
@@ -436,7 +436,7 @@ jobs:
 
 - 漏判 `issue.pull_request != null`，普通 issue 的评论也会触发。
 
-**对应原理**：4.7（评论类事件锁默认分支）、6.6（environment 审批）。
+**对应原理**：4.7（issue_comment 锁默认分支）、6.6（environment 审批）。
 
 ---
 

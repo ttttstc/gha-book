@@ -1,4 +1,4 @@
-# 篇 13　服务容器：job 旁的附属服务
+# 篇　13　服务容器：job 旁的附属服务
 
 **本章核心问题**：**集成测试要连 Postgres、Redis，怎么让这些服务随 job 自动起、随 job 自动灭？为什么连接地址有时是 `localhost`、有时是服务名？**
 
@@ -37,6 +37,7 @@
 | 角色 | job 的 step 在它里面执行 | job 旁边的附属服务，step 连它 |
 | 数量 | 每 job 至多一个 | 每 job 可多个（一个数据库 + 一个缓存）|
 | 里面跑的进程 | 你的 step（run 脚本 / action）| 服务自身（postgres 守护进程等）|
+| 网络位置 | 接入 runner 创建的用户自定义 Docker 网络 | 同上 ——与 job 容器、其他 service 同网络互通；可经服务名 DNS 解析 |
 | 是否必需 | 可选；不配则 step 直接在 runner 宿主机上跑 | 可选；按测试需要配 |
 
 关键联动：**有没有配 job 容器，决定了 step 用什么地址连服务容器**。这是 13.3 的核心，也是"为什么有时 localhost、有时服务名"的根源。
@@ -134,7 +135,7 @@ jobs:
 | `credentials` | 拉取私有镜像的 `username` / `password` |
 | `env` | 注入服务容器的环境变量（如 `POSTGRES_PASSWORD`）|
 | `ports` | 端口映射数组；宿主机型 job 必需 |
-| `volumes` | 卷挂载，格式 `源:目标` |
+| `volumes` | 卷挂载数组；每个元素格式 `源:目标`（如 `/data:/var/lib/postgresql/data`） |
 | `options` | 传给 `docker create` 的额外参数，健康检查 `--health-*` 在此 |
 
 ### 二、运行机制

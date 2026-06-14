@@ -95,7 +95,7 @@ token 一 job 一铸、用完即失效，是最小化泄露窗口——就算泄
 | 同仓分支（提议者有写权限）| 可写（按 permissions） | 能 | 提议者已对仓库有写权限，共享 secret 是安全的 |
 | 外部 fork（pull_request 事件）| 强制只读 | 不能（secrets 为空） | 不可信代码，给只读无密，最强保护 |
 | 外部 fork（pull_request_target 事件）| 可写 | 能 | 危险——见 10.4，这是高危通道 |
-| Dependabot 发起的 PR | 按专门规则（默认受限）| 走 Dependabot secrets | 虽是本仓分支，但按不可信处理 |
+| Dependabot 发起的 PR | 默认只读（与 fork PR 同档） | 不能用普通 Actions secrets；只能用 Dependabot secrets | 虽来自本仓分支，但依赖更新内容不完全可控，按不可信处理；密钥走独立通道 |
 
 ![图 10-3](pic/ch10-security/fig-03.png)
 

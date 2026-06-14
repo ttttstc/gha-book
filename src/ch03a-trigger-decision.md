@@ -1,4 +1,4 @@
-# 篇 3（上）　触发判定总流程：事件订阅与活动类型
+# 篇　3（上）　触发判定总流程：事件订阅与活动类型
 
 > 篇 3 内容较长，按判定链路拆为上、中、下三章，小节编号 3.x 在三章间连续不重置。上章讲判定骨架与"订阅层"（`on`、`types`）；中章讲"过滤层"（`branches`、`tags`、`paths`、`schedule`）；下章讲跳过机制、概念辨析与行为速查。三章可顺序读，也可按下方索引直接跳查。
 
@@ -168,12 +168,12 @@ on:
 | `reopened` | 关闭后重开 | head/base 当前 SHA | 默认集合 |
 | `synchronize` | head 分支收到新 push | `before` 与 `after`：head 推进前后的 SHA | 默认集合；**预合并在此时重算**（见 3.1.4） |
 | `edited` | 标题、描述或 base 分支被改 | `changes` 字段说明改了什么 | 改 base 引起预合并重算；UI 上选错 base 修正后依赖此活动重触发 |
-| `closed` | PR 被关闭（含合并） | — | 判"真合并"用 `github.event.pull_request.merged == true`；仅看 closed 区分不出合并与放弃 |
-| `labeled` / `unlabeled` | 加/去标签 | — | 用于 ChatOps 模式（加 deploy 标签触发部署） |
-| `ready_for_review` | 草稿转可评审 | — | 配合"草稿 PR 不跑 CI"模式 |
-| `converted_to_draft` | 可评审转回草稿 | — | 同上 |
-| `assigned` / `unassigned` | 指派变更 | — | 元数据驱动场景使用 |
-| `review_requested` / `review_request_removed` | 评审请求变更 | — | 同上 |
+| `closed` | PR 被关闭（含合并） | `pull_request.merged`（true/false） | 判"真合并"用 `github.event.pull_request.merged == true`；仅看 closed 区分不出合并与放弃 |
+| `labeled` / `unlabeled` | 加/去标签 | `label.name`、`label.color` | 用于 ChatOps 模式（加 deploy 标签触发部署） |
+| `ready_for_review` | 草稿转可评审 | `pull_request.draft`（此时为 false） | 配合"草稿 PR 不跑 CI"模式 |
+| `converted_to_draft` | 可评审转回草稿 | `pull_request.draft`（此时为 true） | 同上 |
+| `assigned` / `unassigned` | 指派变更 | `assignee.login` | 元数据驱动场景使用 |
+| `review_requested` / `review_request_removed` | 评审请求变更 | `requested_reviewer.login` | 同上 |
 
 **没有专门的"merged"活动**。`pull_request` 事件下不存在 merged 类型——合并仅以 `closed` 活动出现，必须通过 payload 的 `pull_request.merged` 字段区分。官方推荐的标准写法：
 

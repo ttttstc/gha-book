@@ -1,4 +1,4 @@
-# 篇 14　关键易混淆概念辨析：SHA、ref 与上下文
+# 篇　14　关键易混淆概念辨析：SHA、ref 与上下文
 
 **本章核心问题**：**`github.sha`、`head.sha`、`workflow_sha`……一次运行里冒出这么多 SHA 和 ref，到底谁是谁？为什么 checkout 默认拿到的不是 PR 提议的代码？**
 
@@ -54,8 +54,8 @@ SHA 是 commit 的指纹，ref 是指向 commit 的"名字"。PR 场景同样有
 |---|---|---|
 | `github.ref` | 完整引用路径 | 当前运行的 ref；PR 下是 `refs/pull/N/merge` |
 | `github.ref_name` | 纯名字 | `github.ref` 的短名；PR 下是 `N/merge` |
-| `github.head_ref` | 纯分支名（无前缀） | PR 来源分支，如 `feature/x`；仅 PR 族有值 |
-| `github.base_ref` | 纯分支名 | PR 目标分支，如 `main`；仅 PR 族有值 |
+| `github.head_ref` | 纯分支名（无前缀） | PR 来源分支，如 `feature/x`；仅 pull_request / pull_request_target 有值 |
+| `github.base_ref` | 纯分支名 | PR 目标分支，如 `main`；仅 pull_request / pull_request_target 有值 |
 | `refs/pull/N/merge`（merge ref） | Git 引用 | 预合并提交所在的引用 |
 | `refs/pull/N/head`（head ref） | Git 引用 | PR 来源分支最新提交所在的引用 |
 
@@ -63,7 +63,7 @@ SHA 是 commit 的指纹，ref 是指向 commit 的"名字"。PR 场景同样有
 
 - **`github.ref` vs `github.head_ref`**：PR 下前者是 `refs/pull/N/merge`（指向预合并），后者是 head 分支的纯名字 `feature/x`。想按来源分支名做条件（如 `startsWith(github.head_ref, 'feature/')`），用 head_ref，不要用 github.ref（见 3.5）。
 - **merge ref vs head ref**：merge 是"合并后的样子"，head 是"提议方代码本身"——和 14.1 的 `github.sha` vs `head.sha` 是同一组区别的引用版（见 3.10.1）。
-- **head_ref / base_ref 仅 PR 族有值**：其他事件下它们为空，用在非 PR 事件的表达式里只会得到空字符串（见 3.11.2）。
+- **head_ref / base_ref 仅 pull_request / pull_request_target 有值**：其他事件（含 pull_request_review / review_comment）下它们为空，用在这些事件的表达式里只会得到空字符串（见 3.11.2）。
 
 ## 14.3 workflow 自己的来源：workflow_sha 与 workflow_ref
 
@@ -91,29 +91,30 @@ SHA 族（github.sha / head.sha / base.sha / workflow_sha）：
 |---|---|---|---|---|
 | push 分支 | 推送后 commit | — | — | = github.sha |
 | push tag / release | tag 指向 commit | — | — | = github.sha |
-| pull_request | **预合并提交** | PR head 最新 | PR base 最新 | = github.sha |
+| pull_request（含 review / review_comment） | **预合并提交** | PR head 最新 | PR base 最新 | = github.sha |
 | pull_request_target | base 默认分支 head | PR head 最新 | PR base 最新 | = github.sha |
 | schedule | 默认分支 head | — | — | = github.sha |
 | workflow_dispatch | 所选 ref head | — | — | = github.sha |
 | workflow_run | 默认分支 head | —* | — | = github.sha |
-| 评论类 | 默认分支 head | —** | — | = github.sha |
+| issue_comment | 默认分支 head | —** | — | = github.sha |
 | 可重用工作流（callee 内） | caller 的值 | 随 caller | 随 caller | **callee 文件自身 commit** |
 
-\* workflow_run 的上游代码 SHA 在 `github.event.workflow_run.head_sha`。\*\* 评论类 payload 下发 PR 的 head/base SHA，可显式取用。
+\* workflow_run 的上游代码 SHA 在 `github.event.workflow_run.head_sha`。\*\* issue_comment 的评论 payload 不直接含 PR head/base SHA，需经 `github.event.issue.pull_request` 拿 PR 号再查 API。
 
 ref 族（github.ref / head_ref）：
 
 | 事件 | `github.ref` | `head_ref` |
 |---|---|---|
-| push 分支 | refs/heads/分支 | — |
-| push tag / release | refs/tags/标签 | — |
-| pull_request | refs/pull/N/merge | 来源分支名 |
-| pull_request_target | 默认分支 ref | 来源分支名 |
-| schedule | 默认分支 ref | — |
-| workflow_dispatch | 所选 ref | — |
-| workflow_run | 默认分支 ref | — |
-| 评论类 | 默认分支 ref | — |
-| 可重用工作流（callee 内） | caller 的值 | 随 caller |
+| push 分支 | `refs/heads/<分支>` | — |
+| push tag / release | `refs/tags/<标签>` | — |
+| pull_request | `refs/pull/N/merge` | 来源分支名（如 `feature/x`） |
+| pull_request_review / review_comment | `refs/pull/N/merge` | —（无 head_ref）|
+| pull_request_target | `refs/heads/<默认分支>` | 来源分支名 |
+| schedule | `refs/heads/<默认分支>` | — |
+| workflow_dispatch | 触发时所选 ref（`refs/heads/<分支>` 或 `refs/tags/<标签>`） | — |
+| workflow_run | `refs/heads/<默认分支>` | — |
+| issue_comment | `refs/heads/<默认分支>` | — |
+| 可重用工作流（callee 内） | 同 caller 的值 | 随 caller |
 
 ## 14.5 其他易混淆概念速查
 
@@ -132,7 +133,7 @@ ref 族（github.ref / head_ref）：
 ## 本章要点收束
 
 - pull_request 下有四个 SHA：`github.sha`（预合并提交，默认 checkout 的）、`head.sha`（提议代码）、`base.sha`（目标分支）、merge-base（paths 三点比较基准）。要检出 PR 原始代码用 `head.sha`，不是 `github.sha`。
-- ref 家族：`github.ref` 在 PR 下是 `refs/pull/N/merge`，`head_ref`/`base_ref` 是纯分支名且仅 PR 族有值；merge ref 与 head ref 是"合并后"与"提议代码"的引用版。
+- ref 家族：`github.ref` 在 PR 下是 `refs/pull/N/merge`，`head_ref`/`base_ref` 是纯分支名且仅 pull_request / pull_request_target 有值；merge ref 与 head ref 是"合并后"与"提议代码"的引用版。
 - `github.sha` 回答"处理哪份代码"，`workflow_sha` 回答"workflow 文件自己在哪"——普通场景重合，可重用工作流里 callee 的 `github` 恒为 caller，要取自身来源用 `workflow_sha`/`workflow_ref`。
 - status/conclusion、outcome/conclusion、run_id 家族、cache/artifact 等其他易混淆，判别要点见 14.5。
 
@@ -142,7 +143,7 @@ ref 族（github.ref / head_ref）：
 答：pull_request 下 checkout 默认检出 `github.sha`，那是预合并提交（合并后的样子）。要检出 PR 提议的原始代码，`with: ref: ${{ github.event.pull_request.head.sha }}`。详见 14.1。
 
 **问题 2**：`github.head_ref` 在我的 push workflow 里为什么是空的？
-答：head_ref/base_ref 仅 pull_request 族有值。push 等事件下为空，取分支名用 `github.ref_name`。详见 14.2。
+答：head_ref/base_ref 仅 pull_request / pull_request_target 有值。push、评审评论等事件下为空，取分支名用 `github.ref_name`。详见 14.2。
 
 **问题 3**：可重用工作流里读 `github.sha`，为什么是调用方的而不是我自己的？
 答：github 上下文恒为 caller。要取 callee 自身的来源 commit，用 `github.workflow_sha`；要完整引用路径用 `github.workflow_ref`。详见 14.3、11.3。

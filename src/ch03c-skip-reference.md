@@ -1,4 +1,4 @@
-# 篇 3（下）　跳过机制、行为速查与触发实现链路
+# 篇　3（下）　跳过机制、行为速查与触发实现链路
 
 > 本章收束篇 3。上章讲订阅层（`on`、`types`），中章讲过滤层（`branches`、`paths`、`tags`、`schedule`）；本章讲提交者主动跳过（`[skip ci]` 族）、几组易混淆概念的辨析、把全篇 3 浓缩成可直查的速查表，最后以 3.14 切换到平台实现方视角，给出 pull_request 与 pull_request_target 双路径的后台实现链路。篇末的要点收束、高频疑问、范围外说明覆盖整个篇 3。
 
@@ -151,9 +151,9 @@ pull_request 事件下：`GITHUB_REF = refs/pull/N/merge`，`GITHUB_SHA = 预合
 | workflow_dispatch | 所选 ref head | 所选 ref | — | — | — |
 | repository_dispatch | 默认分支 head | 默认分支 ref | — | — | — |
 | workflow_run | 默认分支 head | 默认分支 ref | —ⁱⁱ | — | — |
-| 评论类（issue_comment 等） | 默认分支 head | 默认分支 ref | —ⁱⁱⁱ | — | — |
+| `issue_comment` | 默认分支 head | 默认分支 ref | —ⁱⁱⁱ | — | — |
 
-ⁱ `head.sha`、`base.sha` 指 `github.event.pull_request.head.sha` / `base.sha`，仅 pull_request 族有值。ⁱⁱ workflow_run 下，上游处理的代码 SHA 在 `github.event.workflow_run.head_sha`。ⁱⁱⁱ 评论类事件 payload 仍下发 PR 的 head/base SHA，可显式取用（见 4.7）。
+ⁱ `head.sha`、`base.sha` 指 `github.event.pull_request.head.sha` / `base.sha`，仅 pull_request 族有值。ⁱⁱ workflow_run 下，上游处理的代码 SHA 在 `github.event.workflow_run.head_sha`。ⁱⁱⁱ issue_comment 的 payload 只含 PR 链接（无 head/base SHA），要 checkout PR 代码用 `refs/pull/N/head`（见 4.7）；pull_request_review / review_comment 读预合并 ref，归 pull_request 行。
 
 **要 checkout "PR 提议的代码本身"，用 `github.event.pull_request.head.sha`，而不是 `github.sha`（那是合并后的样子）。** 各 SHA / ref 的完整辨析见篇 14。
 
@@ -185,7 +185,7 @@ pull_request 事件下：`GITHUB_REF = refs/pull/N/merge`，`GITHUB_SHA = 预合
 | schedule | — | — | UTC 或指定 timezone；最短 5 分钟；非默认分支 cron 无效 |
 | workflow_dispatch | — | — | 前提：workflow 文件须已在默认分支才能被识别；触发时可另选 ref，运行该 ref 上的版本 |
 | repository_dispatch | — | 自定义 event_type | 外部 API 触发，统一在默认分支语境 |
-| workflow_run | branches（指**上游 workflow 运行所在分支**）——唯一过滤对象不是本事件 ref 的过滤器 | requested / in_progress / completed | 按上游 workflow 的 name 匹配 |
+| workflow_run | branches（指**上游 workflow 运行所在分支**）——唯一过滤对象不是本事件 ref 的过滤器 | requested | 按上游 workflow 的 name 匹配；可选 types 另有 `in_progress` 与 `completed` |
 | issue_comment | — | created / edited / deleted | 既覆盖 issue 评论也覆盖 PR 会话评论；用 `github.event.issue.pull_request` 是否存在区分 |
 | release | — | published 等 | 与 tag push 二选一作为发布入口 |
 

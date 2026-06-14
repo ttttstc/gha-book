@@ -1,6 +1,6 @@
 <div align="center">
 
-# GitHub Actions 运行机制蓝皮书
+# GitHub Actions运行机制&工程实践
 
 ### —— 编排、执行与信任 ——
 
@@ -8,7 +8,7 @@
 <br/>
 <br/>
 
-**作者：倪**
+**作者：泥巴猪**
 
 第一版
 

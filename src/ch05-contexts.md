@@ -113,7 +113,7 @@ jobs:
 | `vars` | 仓库 / 组织 / 环境配置变量 | 编排期 | 全 run | 明文；同名优先级 环境 > 仓库 > 组织 |
 | `secrets` | 平台加密存储 + 自动的 GITHUB_TOKEN | 派发后注入 runner | 运行类字段 | 加密、日志打码；调度类字段不可用（5.3） |
 | `inputs` | workflow_call / workflow_dispatch 传参 | 编排期 | 本 run | 保留类型（boolean/number 不退化成字符串） |
-| `env` | workflow/job/step 的 env: + 运行时 GITHUB_ENV | 运行期 | 按作用域 | **job 级 if 里读不到**——见下方说明 |
+| `env` | workflow/job/step 的 env: + 运行时 GITHUB_ENV | 运行期 | 仅声明的作用域内可见（workflow 级覆盖整 run、job 级仅本 job、step 级仅本 step） | **job 级 if 里读不到**——见下方说明 |
 | `job` | 当前 job 运行态（status、container、services） | 运行期 | 本 job | |
 | `jobs` | reusable workflow 的对外 outputs 汇总 | 上游完成后 | 仅 workflow_call 出口 | 只在 on.workflow_call.outputs 处可用 |
 | `steps` | 已完成 step 的 outputs / outcome / conclusion | 运行期逐步填充 | 本 job | 需 step 有 id |
@@ -155,12 +155,12 @@ github 上下文在每个事件下都全量就绪，但**字段取值随事件�
 
 | 事件 | github.ref | github.sha | 说明 |
 |---|---|---|---|
-| push | refs/heads/分支 | 推送后 commit | |
+| push | refs/heads/分支 | 推送后 commit | 多 commit push 时 sha 取最后一个（payload `after`） |
 | pull_request（含 review / review_comment 同族） | refs/pull/N/merge | 预合并提交 | head/base 经 github.event.pull_request.head.sha / base.sha 取 |
-| pull_request_target | 默认分支 | 默认分支 head | |
+| pull_request_target | 默认分支 | 默认分支 head | 锁定默认分支防 fork 提权（详见篇 10） |
 | schedule / issue_comment / workflow_run / repository_dispatch | 默认分支 | 默认分支 head | issue_comment 才读默认分支；review / review_comment 属上一行 PR 族 |
-| workflow_dispatch | 所选 ref | 所选 ref head | |
-| tag push / release | refs/tags/标签 | tag 指向 commit | |
+| workflow_dispatch | 所选 ref | 所选 ref head | 触发时可在 UI/API 选 ref（前提：workflow 文件须已在默认分支） |
+| tag push / release | refs/tags/标签 | tag 指向 commit | 用于发布流水线，定义钉在 tag 时刻的快照 |
 | workflow_call 内 | **caller 的取值** | **caller 的取值** | 被调方自身的 ref 要经 github.workflow_ref / workflow_sha 取（详见篇 11） |
 
 pull_request 这一行是高频坑：`github.sha` 是预合并提交，不是 PR 提议方那份代码的 SHA。要 checkout 提议方代码本身，用 `github.event.pull_request.head.sha`（详见篇 3 的 3.10）。

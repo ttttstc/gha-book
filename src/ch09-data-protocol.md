@@ -1,4 +1,4 @@
-# 篇 9　数据传递、Workflow Commands 与环境协议
+# 篇　9　数据传递、Workflow Commands 与环境协议
 
 **本章核心问题**：**写进 `GITHUB_ENV` 的变量，为什么当前 step 读不到，要到下一个 step 才生效？**
 

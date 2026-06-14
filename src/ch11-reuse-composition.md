@@ -1,4 +1,4 @@
-# 篇 11　可重用工作流、组合与上下文跨边界传递
+# 篇　11　可重用工作流、组合与上下文跨边界传递
 
 **本章核心问题**：**调用一个可重用工作流时，`github` 上下文是谁的、`env` 传不传过去、secrets 怎么过去？**
 
@@ -123,7 +123,7 @@ jobs:
 
 **secrets 只传一层**。`secrets: inherit` 把 caller 的所有 secrets 传给直接 callee，但**不会自动再往下一层传**。如果 callee 又调了 callee'，要让 callee' 拿到，callee 得再写一次 inherit 或显式传。
 
-**vars 用 caller 仓库的**。callee 里读 `vars.X`，取的是 caller 仓库配置的变量，不是 callee 所在仓库的——跨仓库复用时这点尤其反直觉。
+**vars 用 caller 仓库的**。callee 里读 `vars.X`，取的是 caller 仓库配置的变量，不是 callee 所在仓库的——跨仓库复用时这点尤其反直觉。原因是 callee 是 caller 这次 run 的延续（github 上下文都是 caller 的），平台同样把"我在哪个仓库的 run 里"作为 vars 的查询锚点；callee 想用自己仓库的固定值，要么硬编码在 callee 的 env 里，要么由 caller 经 `with:` 显式传进来。
 
 ### 设计原因
 

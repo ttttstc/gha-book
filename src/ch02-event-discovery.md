@@ -1,4 +1,4 @@
-# 篇 2　事件接收与 workflow 发现
+# 篇　2　事件接收与 workflow 发现
 
 **本章核心问题**：**一个事件发生后，GitHub 从哪里、按什么规则找到要运行的 workflow 定义？**
 
@@ -75,7 +75,7 @@ ref（reference）是 Git 引用，是分支、标签等的统一抽象。常见
 | `schedule` | 默认分支 | 默认分支最新树 | 非默认分支上写 cron 完全不生效 |
 | `workflow_dispatch` | 触发时**用户指定的 ref**（默认是默认分支）；**前提**：workflow 文件须已存在于默认分支，否则事件不被接收 | 指定 ref 的树 | "可触发性"与"执行版本"两步分离——可触发性由默认分支决定，执行版本由所选 ref 决定 |
 | `repository_dispatch` | 默认分支 | 默认分支最新树 | 外部 API 触发统一走默认分支 |
-| `issue_comment` 及评论类事件 | 默认分支 | 默认分支最新树 | PR 下的评论也一样——评论事件一律不读 PR 分支的 workflow 定义 |
+| `issue_comment` | 默认分支 | 默认分支最新树 | 含 PR 会话评论；不读 PR 分支的定义。注意 pull_request_review / review_comment 属上面 PR 族、读预合并树 |
 | `workflow_run` | 默认分支 | 默认分支最新树 | 链式触发的下游必须先合入默认分支 |
 | `workflow_call` | 调用方 `uses:` 中指定的 `@ref` | 被引用仓库该 ref 的树 | 定位逻辑同样是 repo + ref + path 三元组 |
 | `release`、tag push | tag 对应的 commit | tag 指向的树 | 发布流水线以 tag 时点的定义为准 |
@@ -114,14 +114,14 @@ fork PR 在此基础上叠加安全收口，见 2.4。
 
 ### 2.3.4 默认分支锁定族
 
-`schedule`、`issue_comment` 等评论类、`workflow_run`、`repository_dispatch` 都属于这一档。共同行为：定义来源 ref 是默认分支，运行时 `GITHUB_REF` 和 `GITHUB_SHA` 也指向默认分支最新提交。
+`schedule`、`issue_comment`、`workflow_run`、`repository_dispatch` 都属于这一档（pull_request_review / review_comment 虽是评论，却属 PR 族、读预合并 ref，不在此列）。共同行为：定义来源 ref 是默认分支，运行时 `GITHUB_REF` 和 `GITHUB_SHA` 也指向默认分支最新提交。
 
 各自要点：
 
 | 事件 | 关键行为 |
 |---|---|
 | `schedule` | feature 分支上的 cron 定义是无效配置；调试期标准做法是同一文件并挂 `workflow_dispatch`（详见篇 4）|
-| 评论类（issue_comment 等）| event payload 中仍下发 PR 的 head/base/merge SHA，供 workflow **显式 checkout** 不可信代码；默认不碰，碰则自担风险（应配合 environment 审批）|
+| `issue_comment` | payload 只给 PR 链接（`issue.pull_request` 是 URL，无 SHA）；要 checkout PR 代码用 `refs/pull/N/head`，自担风险（应配合 environment 审批）|
 | `workflow_run` | 上游 run 完成才触发；下游定义必须已在默认分支 |
 
 ### 2.3.5 workflow_dispatch：可触发性与执行版本两步分离
@@ -194,7 +194,7 @@ GitHub Actions 没有"创建流水线"的入口——没有注册按钮、没有
 | 策略档 | 来源 ref | 代表事件 |
 |---|---|---|
 | 跟随触发 | 触发侧 ref（push 用推送后树，PR 用预合并树） | push、pull_request |
-| 锁定默认分支 | 仓库默认分支 HEAD | schedule、repository_dispatch、workflow_run、评论类、pull_request_target |
+| 锁定默认分支 | 仓库默认分支 HEAD | schedule、repository_dispatch、workflow_run、issue_comment、pull_request_target |
 | 所选 ref | 触发时显式指定的 ref（须已存在于默认分支） | workflow_dispatch、workflow_call |
 
 这张表是发现层的根本——它决定"哪份代码里的 workflow 定义说了算"。实现取舍是把它做成一处显式配置、而非散落在各事件分支里：pull_request 与 pull_request_target 的双路径，本质就是这张表相邻两行被赋予了截然不同的信任级别，一旦两行混用就是提权漏洞（实现链路见 3.14）。
@@ -221,7 +221,7 @@ GitHub Actions 没有"创建流水线"的入口——没有注册按钮、没有
 ## 高频疑问
 
 **问题 1**：我改了 workflow 文件，什么时候生效？
-答：取决于事件类型——push 立即生效（读 after 树）；pull_request 经预合并树生效；schedule、评论类等必须合入默认分支才生效。详见 2.3 矩阵。
+答：取决于事件类型——push 立即生效（读 after 树）；pull_request 经预合并树生效；schedule、issue_comment 等必须合入默认分支才生效。详见 2.3 矩阵。
 
 **问题 2**：别的分支的 workflow 会不会被我的事件误触发？
 答：不会。一次事件只评估一棵树，别的分支的 yaml 根本不在评估范围。详见 2.2。

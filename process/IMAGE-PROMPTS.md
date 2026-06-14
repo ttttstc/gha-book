@@ -65,12 +65,12 @@
 
 - **类型**：横向分层结构图。
 - **画面**：自左而右四个分层容器，事件穿过前三层完成一次 run，第四层贯穿其下。
-  1. **事件层**：三个并列小框——「push / PR / tag」「schedule / dispatch」「评论 / 外部 API」。中性色。
+  1. **事件层**：四个并列小框——「push / PR / tag」「schedule / dispatch」「评论（issue_comment） / 外部 API（repository_dispatch）」「评审（pull_request_review，PR 族，读预合并）」。中性色。**前两个是触发代码档 / 中间两个锁默认分支档 / 最右是 PR 族读预合并**，用四种不同的小标题色块（极淡）区分信任档即可，不喧宾夺主。
   2. **编排层（GitHub 服务端）**：服务端蓝色系容器，内部自左而右四步用实线箭头串联——「workflow 发现」→「触发判定」→「run 初始化 · 上下文构建」→「Job DAG 调度」。
   3. **执行层（Runner）**：Runner 绿色系容器，内部三步——「取 job」→「Step 执行」→「数据协议」。
-  4. **信任与数据层（贯穿）**：横置于下方的长条容器，含三个小框——「Token / Secrets」「缓存 / 制品」「复用与传递」。
+  4. **信任与数据层（贯穿）**：横置于下方的**长条贯通容器**（从最左到最右，跨越前三层下方），含三个小框——「Token / Secrets」「缓存 / 制品」「可重用与组合（workflow_call / composite action）」。
 - **连线**：事件层 →（实线）→ 编排层 →（实线）→ 执行层（三层主干，左→右）。信任与数据层用**虚线箭头**、标注「约束」，分别指向 编排层 与 执行层。
-- **强调（唯一）**：第四层"信任与数据层（贯穿）"是副标题里的那条"线"——用琥珀强调色勾边，并让它在视觉上横贯前三层之下，点出"四层一线"。
+- **强调（唯一）**：第四层"信任与数据层（贯穿）"是副标题里的那条"线"——用琥珀强调色勾边，并把它画成横向贯通的长条容器，跨越前三层下方，点出"四层一线"。
 - **注意**：原 mermaid 各框带的"篇 2 / 篇 3 / 4 / 篇 5…"全部去掉，只留机制词。
 
 ### 图 0-2　一次 run 的全生命周期（`pic/ch00-prologue/fig-02.png`）
@@ -89,8 +89,8 @@
   9. Runner →（虚线返回）→ 服务端：日志、状态、输出回传
   10. 服务端 自调用：失败传播；后续 job 调度；终态归档
 - **强调（两条分界线，本图是全书锚点）**：
-  - 在第 4 步与第 6 步之间画一条横向琥珀虚线，标注「编排期 / 运行期分界」。
-  - 在第 5 步与第 6 步（服务端 → Runner 派发）之间画一条横向琥珀虚线，标注「服务端 / Runner 信任分界」。
+  - **编排期 / 运行期分界**：在第 6 步（服务端 → Runner 派发消息）与第 7 步（Runner 自调用：逐 step 执行；运行期求值）之间画一条横向琥珀虚线，标注「编排期 / 运行期分界」——编排期到这一步结束、运行期从这一步开始。
+  - **服务端 / Runner 信任分界**：就画在第 6 步派发消息本身——这条实线箭头上叠一条横向琥珀虚线分隔（派发消息是分界载体），标注「服务端 / Runner 信任分界」——凭据包在这条消息里一次性下发、此后不可追加。
   - 两条分界线是本图要让读者记住的核心，需醒目但不喧宾夺主。
 
 ---
@@ -170,10 +170,10 @@
 - **类型**：时序图，两参与者，含 `alt` 分支。
 - **参与者**：「用户（UI 或 API）」「GitHub」。
 - **画面**：
-  - 小标题「第一步 可触发性判定」：GitHub 自调用「检查默认分支上是否有该 workflow 文件、且文件含 `on.workflow_dispatch`」。
+  - 小标题「第一步 可触发性判定（发现层视角）」：GitHub 自调用「按事件类型查'定义来源 ref 决策表'，对 dispatch 而言来源 ref 是默认分支——检查默认分支上是否有该 workflow 文件、且文件含 `on.workflow_dispatch`」。
   - `alt` 分支：「默认分支上不存在」→ GitHub 返回用户「UI 看不到、API 报 not found」；「存在」→ 用户「触发，指定 ref（默认是默认分支）」。
-  - 小标题「第二步 执行版本选择」：GitHub 自调用「读所选 ref 树上的 workflow 文件并运行」。
-- **强调（唯一）**：两个小标题"可触发性看默认分支 / 执行版本看所选 ref"的分离，用琥珀标出。
+  - 小标题「第二步 执行版本选择（发现层视角）」：GitHub 自调用「按用户指定的 ref 重新读树——也就是发现层'显式指定档'的落实：取的是所选 ref 树上的 workflow 文件并运行」。
+- **强调（唯一）**：两个小标题"可触发性看默认分支（决策表决定来源 ref） / 执行版本看所选 ref（用户另行指定）"的分离——这是 2.3 三档信任分类中"显式指定档"的具体行为，用琥珀标出。
 
 ### 图 2-5　发现层实现活动图（`pic/ch02-event-discovery/fig-05.png`）（新增，配 2.8）
 
@@ -198,11 +198,11 @@
 
 - **类型**：时序图，三参与者。
 - **参与者**：「PR 作者」「base 分支维护方」「GitHub」。
-- **画面**（三种情形，用分隔小标题）：
-  - PR 打开时：作者「创建 PR（head→base）」→ GitHub「试合并 head+base，生成 `refs/pull/N/merge`」→「触发 pull_request.opened，基于 merge ref 跑」。
-  - 情形一 head 推进：作者「向 head push」→ GitHub「重算预合并、更新 merge ref」→「触发 synchronize，重跑」。
-  - 情形二 base 推进：维护方「向 base push（与本 PR 无关）」→ GitHub「**不重算**预合并、merge ref 不变」「**不触发**任何 pull_request 活动」（右侧注「PR 上 CI 不自动重跑，UI 可能提示 base 已更新」）。
-  - 情形三 手动更新：作者「点 Update branch」→ GitHub「把 base 合入 head」→「触发 synchronize，重算重跑」。
+- **画面**（四种情形：PR 打开基线 + 三种后续变体，用分隔小标题）：
+  - **基线 · PR 打开时**：作者「创建 PR（head→base）」→ GitHub「试合并 head+base，生成 `refs/pull/N/merge`」→「触发 pull_request.opened，基于 merge ref 跑」。
+  - **变体一 · head 推进**：作者「向 head push」→ GitHub「重算预合并、更新 merge ref」→「触发 synchronize，重跑」。
+  - **变体二 · base 推进（**反直觉**）**：维护方「向 base push（与本 PR 无关）」→ GitHub「**不重算**预合并、merge ref 不变」「**不触发**任何 pull_request 活动」（右侧注「PR 上 CI 不自动重跑，UI 可能提示 base 已更新」）。
+  - **变体三 · 手动更新**：作者「点 Update branch」→ GitHub「把 base 合入 head」→「触发 synchronize，重算重跑」。
 - **强调（唯一）**：情形二「base 推进不重算、不触发」——最反直觉，用琥珀标。
 
 ### 图 3-2　on 在触发链中的位置（`pic/ch03a-trigger-decision/fig-02.png`）
@@ -244,19 +244,19 @@
   - 两条之间用虚线连、标「各自独立判定、互不阻塞」。
 - **强调（唯一）**：两条路径的**物理隔离**——来源 commit 不同、信任边界不同；用配色（A 绿 / B 红）+ 中间虚线点出隔离。
 
-### 图 3-7　pull_request_target 路径的六步主流程（`pic/ch03c-skip-reference/fig-03.png`）（由 3.14 的 mermaid 转位图）
+### 图 3-7　pull_request_target 路径的六步主流程（外加派发）`pic/ch03c-skip-reference/fig-03.png`（由 3.14 的 mermaid 转位图）
 
 - **类型**：时序图，四参与者，带步骤序号。
 - **参与者**：「PR 事件」「平台服务端」「Git 存储」「Runner」。
-- **消息序列**：
+- **消息序列**（六步主流程 STEP 0~5，编号 0~6；外加派发一个动作，编号 7。共 8 个动作）:
   0. PR 事件 → 服务端：STEP 0 安全闸（base 是真实分支引用、action 在白名单）
   1. 服务端 自调用：STEP 1 解析默认分支 → source_sha
   2. 服务端 → Git 存储：STEP 2 从 source_sha 读 `.github/workflows/`
   3. Git 存储 →（虚线返回）→ 服务端：仅读默认分支这一处，不碰 merge commit / fork
   4. 服务端 自调用：STEP 3 解析 + 触发器匹配（types / branches / paths）
-  5. 服务端 自调用：STEP 4 组装特权上下文（全 secrets、读写 token）
+  5. 服务端 自调用：STEP 4 组装特权上下文（全 secrets、读写 token），此前先做闸三防御性断言（workflow_source_sha == default_branch_head）
   6. 服务端 自调用：STEP 5 环境保护规则按默认分支 ref 评估
-  7. 服务端 →（实线，标「派发」）→ Runner：派发 job
+  7. 服务端 →（实线，标「派发 job」）→ Runner：开始执行
 - **强调（唯一）**：STEP 2「只读默认分支这一处」与 STEP 4 之前的来源校验——两者是核心不变量的落实，用琥珀标 STEP 2。
 
 ---
@@ -278,15 +278,15 @@
 ### 图 4-3　schedule 生命周期（`pic/ch04-special-triggers/fig-03.png`）
 
 - **类型**：流程 / 状态图（横向）。
-- **画面**：「默认分支上的 cron 声明」→（标「注册」）→「平台调度器」→（标「到点」）→ 菱形「仓库活跃？」否（标「连续 60 天无活动」）→「自动停用（UI 提示可重新启用）」；是→「以默认分支最新 SHA 创建 run」→「高负载时可能延迟，非准时保证」。
+- **画面**：「默认分支上的 cron 声明」→（标「注册」）→「平台调度器」→（标「到点」）→ 菱形「仓库活跃？」否（标「连续 60 天无活动」）→「自动停用（UI 提示可重新启用）」；是→「以默认分支最新 SHA 创建 run」→「高负载时段（尤其整点）可能延迟、甚至偶发丢失——非准时保证」。
 - **强调（唯一）**：「连续 60 天无活动 → 自动停用」分支，用琥珀——长期沉睡仓库的隐性运维坑。
 
 ### 图 4-4　workflow_dispatch 两步分离（`pic/ch04-special-triggers/fig-04.png`）
 
-- **类型**：时序图，两参与者，含 `alt`。与图 2-4 同构。
+- **类型**：时序图，两参与者，含 `alt`。与图 2-4 同构（同一机制在两章的两个视角），但**本图侧重"两步分离给用户的约束"**——不是发现层怎么选树，而是用户必须先把骨架合入默认分支才能在 PR 阶段手动验证。
 - **参与者**：「用户（UI 或 API）」「GitHub」。
-- **画面**：小标题「第一步 可触发性判定」：GitHub 自调用「默认分支上是否有该 workflow 文件、且含 `on.workflow_dispatch`？」；`alt`「默认分支上不存在」→「UI 看不到、API 返回 not found」、「存在」→ 用户「触发，选择 ref（默认是默认分支）」；小标题「第二步 执行版本选择」：「读所选 ref 树上的 workflow 文件并运行」。
-- **强调（唯一）**：两个小标题的"可触发性 / 执行版本"分离，用琥珀。
+- **画面**：小标题「第一步 可触发性判定（用户视角）」：GitHub 自调用「默认分支上是否有该 workflow 文件、且含 `on.workflow_dispatch`？」——这意味着在 feature 分支上新写的 dispatch workflow、PR 未合入默认分支前，UI 上根本看不到；用户必须先把骨架合入默认分支才可手动触发。`alt`「默认分支上不存在」→「UI 看不到、API 返回 not found」、「存在」→ 用户「触发，选择 ref（默认是默认分支）」；小标题「第二步 执行版本选择（用户视角）」：「读所选 ref 树上的 workflow 文件并运行」——允许 PR 阶段把具体逻辑放在分支上、靠 dispatch 选 ref 来验证未合入的版本。
+- **强调（唯一）**：两个小标题"可触发性 / 执行版本"分离带来的**调试约束**——dispatch 是 schedule 等事件唯一可在 PR 阶段验证的合并前调试通道，代价是先合一份骨架，用琥珀标出。
 
 ---
 
@@ -295,7 +295,7 @@
 ### 图 5-1　表达式、上下文与时机（`pic/ch05-contexts/fig-01.png`）
 
 - **类型**：结构图。
-- **画面**：「表达式 `${{ }}`」分两路——「引用」→「12 个上下文」、「调用」→「内置函数（contains / hashFiles / fromJSON …）」。「12 个上下文」按"就绪时刻"分两拨：「编排期就绪：github、vars、secrets、inputs、strategy、matrix」「运行期才填充：env、job、steps、runner、needs」。表达式按"求值时刻取决于字段"也分两拨：「编排期字段：runs-on、if、strategy、concurrency」「运行期字段：run、with、env、name」。
+- **画面**：「表达式 `${{ }}`」分两路——「引用」→「12 个上下文」、「调用」→「内置函数（contains / hashFiles / fromJSON …）」。「12 个上下文」按"就绪时刻"分两拨：「编排期就绪：github、vars、secrets、inputs、strategy、matrix」「运行期才填充：env、job、steps、runner、needs」。表达式按"求值时刻取决于字段"也分两拨：「编排期字段：runs-on、if、strategy、concurrency、environment、container」「运行期字段：run、with、env、name」。
 - **强调（唯一）**：「就绪时刻」与「求值时刻」要对得上——编排期字段引用运行期才就绪的上下文（如 `runs-on` 引用 `secrets`）必落空，这是全章总纲，用琥珀点出这条对齐关系。
 
 ### 图 5-2　编排期 / 运行期求值时序（`pic/ch05-contexts/fig-02.png`）
@@ -325,7 +325,7 @@
 ### 图 6-1　编排概念关系（`pic/ch06-job-orchestration/fig-01.png`）
 
 - **类型**：概念关系图。
-- **画面**：「workflow run」→「job DAG（needs 构成）」→ 分出「job A」「job B」；job A「matrix 展开」→「A 的多个实例（A(linux,18)、A(linux,20)、A(win,18)、A(win,20)）」；job B「environment」→「受保护环境，可能进入 waiting 等审批」；实例「runs-on 匹配」→「runner」；环境「审批通过后 runs-on 匹配」→「runner」；外挂「concurrency 组」用虚线标「约束」指向 run 与 job A。
+- **画面**：「workflow run」→「job DAG（needs 构成）」→ 分出「job A」「job B」；job A「matrix 展开」→「A 的多个实例（A(linux,18)、A(linux,20)、A(win,18)、A(win,20)）」；job B「environment」→「受保护环境，可能进入 waiting 等审批」；实例「runs-on 匹配」→「runner」；环境「审批通过后 runs-on 匹配」→「runner」；外挂「concurrency 组」一框，**两条虚线**分别标「约束」向外指：**虚线 1** 指向"workflow run"框，标「workflow 级：约束整个 run」；**虚线 2** 指向"job A"框，标「job 级：约束单 job」。
 - **强调（唯一）**：「concurrency 组」那道悬在外面、约束整个 run 或单 job 的闸，用琥珀。
 
 ### 图 6-2　needs 拓扑推进（`pic/ch06-job-orchestration/fig-02.png`）
@@ -337,7 +337,7 @@
 ### 图 6-3　matrix 展开（`pic/ch06-job-orchestration/fig-03.png`）
 
 - **类型**：展开流程图。
-- **画面**：「matrix：os [ubuntu, windows]、node [18, 20]」→「笛卡尔积展开」→ 四组合「ubuntu,18」「ubuntu,20」「windows,18」「windows,20」；「windows,18」用虚线标「exclude 删除」打叉；另有「include 追加：ubuntu, 22, experimental」；保留的组合 + include →「各成一个独立 job 实例并行」。
+- **画面**：「matrix：os [ubuntu, windows]、node [18, 20]」→「笛卡尔积展开」→ 四组合「ubuntu,18」「ubuntu,20」「windows,18」「windows,20」；「windows,18」用**虚线划去、标「exclude 删除：被剔除」**；另有「include 追加：ubuntu, 22, experimental」；保留的组合 + include →「各成一个独立 job 实例并行」。
 - **强调（唯一）**：「先排除后包含」——exclude 与 include 的次序，用琥珀标这两个操作。
 
 ### 图 6-4　fail-fast 对照（`pic/ch06-job-orchestration/fig-04.png`）
@@ -393,7 +393,9 @@
 ### 图 7-3　托管 vs self-hosted 残留（`pic/ch07-runner-protocol/fig-03.png`）
 
 - **类型**：左右对照图。
-- **画面**：左「托管」：job1（新机器）→（标「销毁」）→「彻底清除」；job2（又一台新机器）。右「self-hosted」：job1 →（标「残留文件 / 进程」）→「同一台机器」→（标「可能被读到」）→ job2。
+- **画面**：
+  - 左栏标题条「**托管 runner：每 job 一台新虚拟机，结束销毁**」；内容：job1（新机器）→（标「销毁」）→「彻底清除」；job2（又一台新机器）。左栏整体用安全绿框。
+  - 右栏标题条「**self-hosted runner：常驻自有机器，job 间可能残留**」；内容：job1 →（标「残留文件 / 进程」）→「同一台机器」→（标「可能被读到」）→ job2。右栏整体用危险红框。
 - **强调（唯一）**：右侧 self-hosted 的「残留 → 可能被下个 job 读到」，用危险红。
 
 ### 图 7-4　日志与状态回传（`pic/ch07-runner-protocol/fig-04.png`）
