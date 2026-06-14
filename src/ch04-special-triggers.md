@@ -1,4 +1,4 @@
-# 篇 4　特殊触发通道
+# 篇　4　特殊触发通道
 
 **本章核心问题**：**push 与 pull_request 之外，schedule、dispatch、workflow_run、评论类事件各自如何工作，它们为什么需要独立的信任规则？**
 
@@ -53,7 +53,7 @@ ChatOps 是通过聊天或评论触发运维操作的模式——例如在 PR �
 
 ![图 4-1](pic/ch04-special-triggers/fig-01.png)
 
-本章五类事件全部以默认分支为定义读取基准——因为它们的触发者要么不是"正在提交代码的人"（schedule、dispatch、外部 API），要么是"任何人"（评论者），不能用触发侧的代码作为信任根。这是篇 2 三档信任分类中"锁定默认分支档"与"显式指定档"的具体落实。
+本章这些事件多数以默认分支为定义读取基准（schedule、repository_dispatch、workflow_run、issue_comment）——它们的触发者要么不是"正在提交代码的人"，要么是"任何人"（评论者），不能用触发侧的代码作为信任根。两个例外：workflow_dispatch 执行用所选 ref（"显式指定档"，见 4.4）；`pull_request_review` 与 `pull_request_review_comment` 虽常被并称"评论类"，实属 PR 事件族、读 PR 预合并 ref（同 pull_request，详见篇 2、篇 3）。这是篇 2 三档信任分类中"锁定默认分支档"与"显式指定档"的具体落实。
 
 ## 4.2 基础执行链路
 
@@ -359,7 +359,7 @@ jobs:
     if: github.event.issue.pull_request != null    # 存在则是 PR 评论
 ```
 
-**锁默认分支**。所有评论类事件都读默认分支的 yaml、运行在默认分支上下文（详见篇 2 的 2.3）。
+**issue_comment 锁默认分支**。issue_comment（含 PR 会话评论）读默认分支的 yaml、运行在默认分支上下文（详见篇 2 的 2.3）。但 `pull_request_review` 与 `pull_request_review_comment` 不同：它们属 PR 事件族，读 PR 预合并 ref（`refs/pull/N/merge`）、沿用 pull_request 的信任模型（fork 来源只读、无 secrets），并非默认分支。本节其余内容针对 issue_comment。
 
 **payload 携带 PR 元数据**。即便上下文锁默认分支，event 仍下发 PR 的 head/base/merge SHA 与评论者信息，供 workflow 显式取用。如果 ChatOps 流程需要操作 PR 代码，必须显式 checkout：
 

@@ -266,7 +266,7 @@
 ### 图 4-1　特殊触发的来源分类（`pic/ch04-special-triggers/fig-01.png`）
 
 - **类型**：分类结构图。
-- **画面**：四组事件按驱动类型分组——「时间驱动：schedule」「人工 / 外部 API 驱动：workflow_dispatch、repository_dispatch」「上游驱动：workflow_run」「仓库元数据驱动：issue_comment、pull_request_review_comment」。全部用虚线指向中心框「默认分支 yaml」；workflow_dispatch 那条虚线额外标「可触发性看默认分支、执行版本看所选 ref」。
+- **画面**：四组事件按驱动类型分组——「时间驱动：schedule」「人工 / 外部 API 驱动：workflow_dispatch、repository_dispatch」「上游驱动：workflow_run」「仓库元数据驱动：issue_comment」。全部用虚线指向中心框「默认分支 yaml」；workflow_dispatch 那条虚线额外标「可触发性看默认分支、执行版本看所选 ref」。（pull_request_review / pull_request_review_comment 属 PR 事件族、读预合并 ref，不进本图。）
 - **强调（唯一）**：中心「默认分支 yaml」——这些事件统一锁默认分支，用琥珀。
 
 ### 图 4-2　特殊触发的通用判定（`pic/ch04-special-triggers/fig-02.png`）
